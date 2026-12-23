@@ -1,5 +1,13 @@
 #version 460
 #extension GL_EXT_ray_query : require
+#ifdef IRIS_ALPHA_MASK
+#extension GL_GOOGLE_include_directive : require
+#define IRIS_COVERAGE_BINDING_BASE 8
+#include "ray-coverage.glsl"
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsNoneEXT
+#else
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsOpaqueEXT
+#endif
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform accelerationStructureEXT scene;
 struct Triangle {vec4 p0,p1,p2,n0,n1,n2,base,emission,parameters;
@@ -35,8 +43,13 @@ void main(){
         (2*center.x/size.x-1)*aspect*frame.eyeScale.w,
         (1-2*center.y/size.y)*frame.eyeScale.w,-1));
     rayQueryEXT query;
-    rayQueryInitializeEXT(query,scene,gl_RayFlagsOpaqueEXT,1,frame.eyeScale.xyz,.0001,direction,1e30);
-    while(rayQueryProceedEXT(query)){}
+    rayQueryInitializeEXT(query,scene,IRIS_OPAQUE_FLAGS,1,frame.eyeScale.xyz,.0001,direction,1e30);
+    while(rayQueryProceedEXT(query)){
+#ifdef IRIS_ALPHA_MASK
+        if(rayQueryGetIntersectionTypeEXT(query,false)==gl_RayQueryCandidateIntersectionTriangleEXT
+            && covered(rayQueryGetIntersectionInstanceCustomIndexEXT(query,false),rayQueryGetIntersectionPrimitiveIndexEXT(query,false),rayQueryGetIntersectionBarycentricsEXT(query,false),rayQueryGetIntersectionFrontFaceEXT(query,false)))rayQueryConfirmIntersectionEXT(query);
+#endif
+    }
     if(rayQueryGetIntersectionTypeEXT(query,true)!=gl_RayQueryCommittedIntersectionNoneEXT){
         uint instance=rayQueryGetIntersectionInstanceCustomIndexEXT(query,true);
         uint primitive=instances[instance].x+rayQueryGetIntersectionPrimitiveIndexEXT(query,true);

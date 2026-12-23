@@ -1,4 +1,3 @@
-#include "module/ModuleRegistry.h"
 #include "runtime/BatchRuntime.h"
 #include "runtime/RenderJob.h"
 
@@ -47,8 +46,7 @@ void usage() {
               << "  IrisBatch validate <job.renderjob>\n"
               << "  IrisBatch render-frame <job.renderjob> [frame] [--output <stem>]\n"
               << "  IrisBatch render-sequence <job.renderjob> [--output <pattern>]\n"
-              << "  IrisBatch simulate <job.renderjob>\n"
-              << "  IrisBatch bake <job.renderjob>\n";
+              ;
 }
 
 int parseFrame(const char* text) {
@@ -70,7 +68,6 @@ int main(int argc, char** argv) {
         // The statically linked module set is resolved once per process. The GUI
         // preview resolves the same ids through the same entry point, so a job cannot
         // mean different things in the editor and in batch.
-        const ModuleRegistry moduleRegistry = createBuiltinModuleRegistry();
         const std::string command = argv[1];
         std::optional<int> requestedFrame;
         std::filesystem::path outputOverride;
@@ -123,7 +120,7 @@ int main(int argc, char** argv) {
             if (requestedFrame.has_value()) {
                 throw std::invalid_argument("validate does not accept a frame argument");
             }
-            if (!validateRenderJobAssets(job, error, &moduleRegistry)) {
+            if (!validateRenderJobAssets(job, error)) {
                 std::cerr << "Render Job asset validation failed: " << error << '\n';
                 return 66;
             }
@@ -134,58 +131,14 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "simulate" || command == "bake") {
-            std::signal(SIGINT, handleInterrupt);
-            if (requestedFrame.has_value()) {
-                throw std::invalid_argument(command + " does not accept a frame argument");
-            }
-            if (job.module.id.empty()) {
-                std::cerr << command << " requires a Render Job with a 'module' section.\n";
-                return 65;
-            }
-            if (command == "bake" && job.simulationCache.empty()) {
-                std::cerr << "bake requires output.simulationCache to name the cache file.\n";
-                return 65;
-            }
-            if (!validateRenderJobAssets(job, error, &moduleRegistry)) {
-                std::cerr << "Render Job asset validation failed: " << error << '\n';
-                return 66;
-            }
-            SimulationCache cache;
-            if (!bakeJobSimulation(job, &moduleRegistry, cache, error, &cancellationToken)) {
-                std::cerr << command << " failed: " << error << '\n';
-                return cancellationToken.isCancellationRequested() ? 130 : 70;
-            }
-            std::cout << "Module: " << cache.key.moduleId
-                      << " | API " << cache.key.moduleApiVersion
-                      << " | build " << cache.key.buildId << '\n'
-                      << "Frames: " << cache.key.startFrame << '-' << cache.key.endFrame
-                      << " @ " << cache.key.framesPerSecond << " FPS | seed "
-                      << cache.key.seed << '\n'
-                      << "Scene content hash: " << cache.key.sceneContentHash << '\n';
-            for (const SimulationCacheFrame& frame : cache.frames) {
-                std::cout << "Frame " << frame.frame << " content " << frame.contentHash << '\n';
-            }
-            if (command == "simulate") {
-                std::cout << "simulate ran the module and wrote no output; "
-                             "use bake to store the cache.\n";
-                return 0;
-            }
-            if (cancellationToken.isCancellationRequested()) {
-                std::cerr << "bake cancelled before publishing cache\n"; return 130;
-            }
-            if (!saveSimulationCache(job.simulationCache, cache, error)) {
-                std::cerr << "Cannot write the simulation cache: " << error << '\n';
-                return 74;
-            }
-            std::cout << "Baked " << cache.frames.size() << " frame(s) to "
-                      << job.simulationCache.string() << '\n';
-            return 0;
+            std::cerr << "Simulation workflows have been removed; use a core render command.\n";
+            return 64;
         }
         std::signal(SIGINT, handleInterrupt);
         if (command == "render-frame") {
             const int frame = requestedFrame.value_or(job.startFrame);
             BatchFrameResult result;
-            if (!runRenderJobFrame(job, frame, result, error, &cancellationToken, &moduleRegistry)) {
+            if (!runRenderJobFrame(job, frame, result, error, &cancellationToken)) {
                 if (result.status == BatchFrameStatus::Cancelled) {
                     std::cerr << "Frame " << frame << " cancelled; no final output was committed.\n";
                     return 130;
@@ -201,10 +154,7 @@ int main(int argc, char** argv) {
             }
             std::cout << "Frame " << frame << (result.skipped ? " resumed/skipped" : " complete")
                       << " | outputs " << result.outputs.size();
-            if (result.cacheStatus != SimulationCacheStatus::Disabled) {
-                std::cout << " | simulation cache " << simulationCacheStatusName(result.cacheStatus);
-                if (!result.cacheMessage.empty()) std::cout << " (" << result.cacheMessage << ')';
-            }
+
             std::cout << '\n';
             return 0;
         }
@@ -226,8 +176,7 @@ int main(int argc, char** argv) {
                         std::cerr << "Frame " << progress.frame << " failed: "
                                   << progress.message << '\n';
                     }
-                },
-                &moduleRegistry
+                }
             );
             if (result.status == BatchFrameStatus::Cancelled) {
                 std::cerr << "Frame " << result.lastFrame

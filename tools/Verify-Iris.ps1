@@ -1,6 +1,6 @@
 param(
-    [ValidateSet('msvc','gcc','plugins-off')][string]$Compiler='msvc',
-    [ValidateSet('core','state','scene','assets','jobs','plugins','shader-scene','path-tracing','optics','physics')][string]$Area='core',
+    [ValidateSet('msvc','plugins-off')][string]$Compiler='msvc',
+    [ValidateSet('core','state','scene','assets','jobs','path-tracing','optics')][string]$Area='core',
     [ValidateSet('Focused','Integration','Release')][string]$Level='Focused',
     [string[]]$GpuTargets=@(),
     [int]$Jobs=8,
@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$buildName=@{msvc='build-ci-msvc';gcc='build-mingw';'plugins-off'='build-stored-off'}[$Compiler]
+$buildName=@{msvc='build-ci-msvc';'plugins-off'='build-stored-off'}[$Compiler]
 $build=Join-Path $root $buildName
 $config='Release'
 $out=Join-Path $root ('.local/verification/'+$Compiler+'-'+$Area+'-'+$Level.ToLower())
@@ -23,7 +23,7 @@ try {
         # file(GENERATE) does not rewrite an unchanged owner index on every
         # configure; CMake's generation stamp records the successful refresh.
         $indexTime=(Get-Item -LiteralPath $generationStamp).LastWriteTimeUtc
-        foreach($registrationFile in @('CMakeLists.txt','CMakePresets.json','cmake/IrisVerification.cmake')){
+        foreach($registrationFile in @('CMakeLists.txt','CMakePresets.json','cmake/IrisTests.cmake','cmake/IrisVerification.cmake')){
             if((Get-Item -LiteralPath (Join-Path $root $registrationFile)).LastWriteTimeUtc -gt $indexTime){$staleIndex=$true;break}
         }
     }

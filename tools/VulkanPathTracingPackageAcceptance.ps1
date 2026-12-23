@@ -11,7 +11,7 @@ $output=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $output | Out-Null
 $empty=Join-Path $output 'empty-layers'
 New-Item -ItemType Directory -Force $empty | Out-Null
-foreach($file in @('Iris.exe','IrisBatch.exe','ASSET_LICENSES.md',
+foreach($file in @('Iris.exe','IrisBatch.exe','README.md',
     'assets/benchmarks/m3c/sponza/credits_license.txt',
     'assets/benchmarks/m3c/stanford/SOURCE-README.txt',
     'shaders/vulkan/pt.rgen.spv','shaders/vulkan/pt.rmiss.spv','shaders/vulkan/pt.rchit.spv')) {
@@ -60,4 +60,3 @@ try {
         ConvertTo-Json | Set-Content "$output/report.json" -Encoding utf8
 } finally {Pop-Location}
 Write-Output "GPU PT standalone package PASS: $output"
-

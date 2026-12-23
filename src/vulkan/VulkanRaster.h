@@ -32,6 +32,9 @@ struct RasterStatistics {
     std::uint32_t previewDispatches{0}, displayUploads{0};
     // Monotonic completion count survives camera restarts; current-camera SPP does not.
     std::uint64_t completedSampleDispatches{0};
+    // Observed preview identity/timestamps; never used to drive rendering.
+    std::uint64_t inputGeneration{0},previewGeneration{0};
+    double previewInputSeconds{0},previewSubmittedSeconds{0};
     double completedSampleGpuMilliseconds{0};
     double spatialCpuMilliseconds{0},spatialGpuMilliseconds{0},guideGpuMilliseconds{0},guideCpuMilliseconds{0};
     std::uint64_t guideReadbackBytes{0};
@@ -42,6 +45,7 @@ struct RasterStatistics {
     std::uint32_t temporalDispatches{0},temporalAccepted{0},temporalRejected{0},temporalClamped{0},temporalRepeated{0};
     // CPU file-content storage is separate from Vulkan allocations.
     std::uint64_t fileContentCacheBytes{0}, fileContentReadBytes{0}, fileContentHashBytes{0};
+    std::uint64_t meshContentCacheBytes{0}, meshContentReadBytes{0}, meshContentHashBytes{0}, meshContentCacheHits{0};
     std::uint32_t pipelineCreations{0}, textureUploads{0}, textureDecodes{0};
     std::string presentMode{"not-presented"};
     std::string device;

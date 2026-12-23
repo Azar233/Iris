@@ -8,8 +8,7 @@
 #include <glm/geometric.hpp>
 
 #include "render/Camera.h"
-#include "render/GpuModel.h"
-#include "render/Renderer.h"
+#include "render/RendererSettings.h"
 #include "scene/Scene.h"
 
 namespace pathtracer {
@@ -38,7 +37,7 @@ SceneSnapshot captureSceneSnapshot(
         if(!entity.shaderMaterial.resource.empty())throw std::runtime_error("CPU path tracing does not support ShaderMaterial GLSL");
         if (entity.model == nullptr || !entity.visible || !entity.enabledByPreset) continue;
         builder.addModel(
-            entity.model->sourceData(),
+            entity.model,
             entity.id,
             entity.name,
             entity.worldTransform,

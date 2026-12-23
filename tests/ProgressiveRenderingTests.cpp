@@ -126,24 +126,25 @@ void environmentCameraVisibility() {
     const RenderImage hidden = render(builder.finish(), RenderSettings{1, 1, 1, 1, 9});
     near(hidden.linearPixels().front(), lighting.environment.backgroundColor, 1.0e-6f);
 }
-SceneSnapshot closedGlassSlabScene(float thickness) {
+SceneSnapshot closedGlassSlabScene(float thickness, float distance = 1, float ior = 1) {
     auto model = std::make_shared<ModelData>();
     MaterialData material;
     material.baseColorFactor = glm::vec4(1);
     material.roughnessFactor = 0;
     material.transmissionFactor = 1;
-    material.indexOfRefraction = 1;
+    material.indexOfRefraction = ior;
     material.thicknessFactor = thickness;
     material.attenuationColor = {.25f, .5f, 1.0f};
     material.attenuationDistance = 1;
     model->materials.push_back(material);
     MeshData mesh;
+    const float back = -1 - distance;
     for (const glm::vec3 position : {
              glm::vec3(-100, -100, -1), glm::vec3(100, -100, -1), glm::vec3(0, 100, -1),
-             glm::vec3(-100, -100, -2), glm::vec3(0, 100, -2), glm::vec3(100, -100, -2)}) {
+             glm::vec3(-100, -100, back), glm::vec3(0, 100, back), glm::vec3(100, -100, back)}) {
         Vertex vertex;
         vertex.position = position;
-        vertex.normal = position.z > -1.5f ? glm::vec3(0, 0, 1) : glm::vec3(0, 0, -1);
+        vertex.normal = position.z == -1 ? glm::vec3(0, 0, 1) : glm::vec3(0, 0, -1);
         mesh.vertices.push_back(vertex);
     }
     mesh.indices = {0, 1, 2, 3, 4, 5};
@@ -395,6 +396,47 @@ void dielectricTransmissionAndVolume() {
     near(absorbed, {.25f, .5f, 1}, 2e-4f);
     near(average(render(closedGlassSlabScene(0), settings)), glm::vec3(1), 1e-5f);
 }
+void stanfordGlassOptics() {
+    constexpr float ior = 1.52f;
+    constexpr float r0 = (ior - 1) * (ior - 1) / ((ior + 1) * (ior + 1));
+    require(std::abs(dielectricFresnel(1, 1, ior) - r0) < 1e-6f, "Stanford glass F0");
+    EvaluatedPbrMaterial glass;
+    glass.transmission = 1;
+    glass.surface = {{1, 1, 1}, 0, 0};
+    glass.indexOfRefraction = ior;
+    const glm::vec3 normal(0, 0, 1);
+    const auto sample = [&](float angle, bool entering) {
+        return sampleMaterialBsdf(glass, normal, {-std::sin(angle), 0, std::cos(angle)},
+                                  entering, .999f, {.5f, .5f});
+    };
+    const auto entered = sample(glm::radians(45.f), true);
+    require(entered.valid && entered.transmitted, "Oblique glass entry failed");
+    const float internal = std::asin(std::sqrt(.5f) / ior);
+    near(entered.direction, {std::sin(internal), 0, -std::cos(internal)});
+    const auto exited = sample(internal, false);
+    require(exited.valid && exited.transmitted, "Oblique glass exit failed");
+    near(exited.direction, {std::sqrt(.5f), 0, -std::sqrt(.5f)});
+    near(entered.weight * exited.weight, glm::vec3(1));
+
+    const float critical = std::asin(1 / ior);
+    const auto below = sample(critical - glm::radians(.1f), false);
+    const auto above = sample(critical + glm::radians(.1f), false);
+    require(below.valid && below.transmitted && below.direction.z < 0, "Premature TIR");
+    require(above.valid && !above.transmitted && above.direction.z > 0 && above.pdf == 1,
+            "Expected total internal reflection above critical angle");
+
+    // Both sides see white. After entry, each extra internal reflection
+    // contributes another factor of r0 times the one-pass transmittance.
+    RenderSettings settings{256, 256, 1, 12, 20261026, 0};
+    for (float distance : {.5f, 1.f, 2.f}) {
+        const auto measured = average(render(closedGlassSlabScene(1, distance, ior), settings));
+        const glm::vec3 t(std::pow(.25f, distance), std::pow(.5f, distance), 1);
+        const glm::vec3 expected = r0 + (1 - r0) * (1 - r0) * t / (1.f - r0 * t);
+        std::cout << "Glass slab " << distance << ": " << measured.r << ", " << measured.g
+                  << ", " << measured.b << " error " << glm::length(measured - expected) << '\n';
+        near(measured, expected, .006f);
+    }
+}
 void environmentImportanceSampling() {
     const SnapshotEnvironment source = testEnvironment(.75f);
     const EnvironmentLight environment(source);
@@ -532,6 +574,30 @@ void directLightSampling() {
     const auto spot = SceneLights(spotScene, {}).sample({0, 0, 0}, .2f, {});
     require(spot.valid, "Aligned spotlight rejected");
     near(spot.radiance, point.radiance);
+}
+void areaLightVisibility() {
+    const auto receiver = environmentPlaneScene().assets().front().model;
+    const auto emitter = emissiveTriangleScene().assets().front().model;
+    RenderSettings settings{8, 8, 1, 1, 19};
+    settings.workerCount = 1;
+    for (auto mode : {AccelerationStructure::WorldBvh, AccelerationStructure::TwoLevelBvh}) {
+        settings.accelerationStructure = mode;
+        const auto sample = [&](bool blocked) {
+            SceneSnapshotBuilder builder(SnapshotCamera{}, {});
+            builder.addModel(receiver, 1, "Receiver", glm::mat4(1));
+            builder.addModel(emitter, 2, "Lamp", glm::mat4(1));
+            // Behind the camera, between the receiver at z=-1 and the lamp at z=1.
+            if (blocked)
+                builder.addModel(receiver, 3, "Blocker", glm::translate(glm::mat4(1), {0, 0, 1.5f}));
+            return render(builder.finish(), settings).linearPixels();
+        };
+        const auto visible = sample(false);
+        const auto blocked = sample(true);
+        for (std::size_t i = 0; i < visible.size(); ++i) {
+            require(visible[i].x > 0, "Unobstructed area light shadowed itself");
+            near(blocked[i], glm::vec3(0));
+        }
+    }
 }
 void terminalDirectLighting() {
     auto model = std::make_shared<ModelData>();
@@ -1034,10 +1100,12 @@ int main(int argc, char **argv) {
         metallicRoughnessBsdf();
         textureSamplingAndMaterialEvaluation();
         dielectricTransmissionAndVolume();
+        stanfordGlassOptics();
         environmentImportanceSampling();
         environmentCameraVisibility();
         environmentDirectLightingAndVariance();
         directLightSampling();
+        areaLightVisibility();
         terminalDirectLighting();
         accumulationAndTasks();
         aovAccumulation();

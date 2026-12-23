@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "module/ModuleRuntime.h"
 #include "pathtracer/ProgressiveRenderer.h"
 #include "runtime/RenderJob.h"
 
@@ -66,22 +65,7 @@ struct BatchFrameResult {
     std::string gpuBackendReport;
     std::vector<std::filesystem::path> outputs;
     std::vector<BatchOutputDiagnostic> outputDiagnostics;
-    // Empty when the job drives the scene directly, otherwise the module run that
-    // produced this frame (id, api version, build id, seed, content hash, state).
-    ModuleRunReport module;
-    // Whether this frame was simulated or reused from a verified cache entry.
-    SimulationCacheStatus cacheStatus{SimulationCacheStatus::Disabled};
-    std::string cacheMessage;
 };
-
-// Bakes a Render Job's module over its whole frame range into a deterministic cache.
-bool bakeJobSimulation(
-    const RenderJob& job,
-    const ModuleRegistry* modules,
-    SimulationCache& cache,
-    std::string& error,
-    const CancellationToken* cancellation = nullptr
-);
 
 struct BatchSequenceProgress {
     int frame{0};
@@ -106,14 +90,11 @@ struct BatchSequenceResult {
 
 using BatchSequenceProgressCallback = std::function<void(const BatchSequenceProgress&)>;
 
-bool validateRenderJobAssets(const RenderJob& job, std::string& error,
-                             const ModuleRegistry* modules = nullptr);
+bool validateRenderJobAssets(const RenderJob& job, std::string& error);
 bool runRenderJobFrame(const RenderJob& job, int frame, BatchFrameResult& result,
-                       std::string& error, const CancellationToken* cancellation = nullptr,
-                       const ModuleRegistry* modules = nullptr);
+                       std::string& error, const CancellationToken* cancellation = nullptr);
 BatchSequenceResult runRenderJobSequence(
     const RenderJob& job,
     const CancellationToken* cancellation = nullptr,
-    const BatchSequenceProgressCallback& progress = {},
-    const ModuleRegistry* modules = nullptr
+    const BatchSequenceProgressCallback& progress = {}
 );

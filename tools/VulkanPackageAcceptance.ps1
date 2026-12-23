@@ -13,12 +13,12 @@ New-Item -ItemType Directory -Force $output | Out-Null
 $empty=Join-Path $output 'empty-layers'
 New-Item -ItemType Directory -Force $empty | Out-Null
 foreach($file in @('Iris.exe','IrisBatch.exe','licenses/Vulkan-Headers-LICENSE.md',
-    'assets/renderjobs/17_vulkan_baseline.renderjob','assets/renderjobs/18_vulkan_rigid_bodies.renderjob',
+    'assets/renderjobs/17_vulkan_baseline.renderjob','assets/renderjobs/18_vulkan_turntable.renderjob',
     'assets/scenes/fixtures/37_vulkan_baseline.myscene',
     'shaders/vulkan/raster.vert.spv','shaders/vulkan/sky.vert.spv','shaders/vulkan/raster.frag.spv')) {
     if(!(Test-Path -LiteralPath (Join-Path $package $file))){throw "Package missing $file"}
 }
-if($RayQuery){foreach($file in @('shaders/vulkan/rayquery.frag.spv','assets/renderjobs/19_ray_query_shadows.renderjob','assets/renderjobs/20_ray_query_rigid_bodies.renderjob','assets/scenes/fixtures/38_ray_query_shadows.myscene','assets/scenes/fixtures/39_ray_query_rigid_bodies.myscene')){if(!(Test-Path -LiteralPath (Join-Path $package $file))){throw "Package missing $file"}}}
+if($RayQuery){foreach($file in @('shaders/vulkan/rayquery.frag.spv','assets/renderjobs/19_ray_query_shadows.renderjob','assets/renderjobs/20_ray_query_turntable.renderjob','assets/scenes/fixtures/38_ray_query_shadows.myscene','assets/scenes/fixtures/39_ray_query_turntable.myscene')){if(!(Test-Path -LiteralPath (Join-Path $package $file))){throw "Package missing $file"}}}
 if(@(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object {$_.Name -match '^(VkLayer.*|vulkan-1)\.dll$'}).Count){throw 'Driver/validation DLL must not be bundled'}
 $environment=@('--unset=IRIS_VULKAN_REQUIRE_VALIDATION',"VK_LAYER_PATH=$empty","VK_IMPLICIT_LAYER_PATH=$empty","IRIS_STATE_DIRECTORY=$output/state")
 Push-Location $package
@@ -42,7 +42,7 @@ try {
     if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$output/reopen.log" -Pattern 'GUI Scene save / reopen: PASS' -Quiet)){throw 'Standalone save/reopen failed'}
     & cmake -E env @environment IRIS_VULKAN_RASTER=1 MYRENDERER_SMOKE_TEST=1 MYRENDERER_RENDER_WIDTH=640 MYRENDERER_RENDER_HEIGHT=360 MYRENDERER_TIMELINE_FPS=30 MYRENDERER_TIMELINE_FRAME=0 "MYRENDERER_SCREENSHOT=$output/reopened.png" ./Iris.exe "$output/saved.myscene" *> "$output/reopened.log"
     if($LASTEXITCODE -ne 0 -or (Get-FileHash "$output/reopened.png").Hash -ne (Get-FileHash $expected).Hash){throw 'Standalone reopened scene differs'}
-    & ./IrisBatch.exe validate assets/renderjobs/12_cpu_rigid_bodies.renderjob *> "$output/cpu-job.log"
+    & ./IrisBatch.exe validate assets/renderjobs/05_module_workflow.renderjob *> "$output/cpu-job.log"
     if($LASTEXITCODE -ne 0){throw 'Standalone existing CPU Job validation failed'}
 } finally {Pop-Location}
 [ordered]@{status='Passed';package=$package;buildId=$report.buildId;backend=$report.backend;validationEnabled=$report.vulkan.validationEnabled;sourceFallback=$false;pngSHA256=(Get-FileHash "$output/frame_0000.png").Hash} |

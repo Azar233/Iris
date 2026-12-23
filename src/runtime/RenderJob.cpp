@@ -301,6 +301,7 @@ bool validateQueueRenderJob(const RenderJob& job, std::string& error) {
 }
 
 bool validateRenderJob(const RenderJob& job, std::string& error) {
+    if (job.shaderSceneSequence) { error = "ShaderScene sequences have been removed; original input retained"; return false; }
     const auto has=[&](pathtracer::RenderOutput output){return std::find(job.outputs.begin(),job.outputs.end(),output)!=job.outputs.end();};
     if(has(pathtracer::RenderOutput::AccumulatedBeauty) && !job.gpuTemporalDenoise){error="accumulated-beauty requires gpuTemporalDenoise";return false;}
     if(job.gpuTemporalDenoise && (job.schemaVersion!=4 || job.renderer!="gpu-path-traced" || (!has(pathtracer::RenderOutput::AccumulatedBeauty) && !has(pathtracer::RenderOutput::DenoisedBeauty)))){error="gpuTemporalDenoise requires a schema 4 GPU job with accumulated-beauty or denoised-beauty";return false;}

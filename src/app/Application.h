@@ -12,25 +12,23 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 
-namespace iris { struct PluginControlBounds; }
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec2.hpp>
 
 #include "io/ModelImporter.h"
 #include "app/EditorSession.h"
 #include "app/WorkspaceAssets.h"
-#include "app/WorkspaceShaderPackage.h"
-#include "render/ShaderSourceMap.h"
+#include "app/WorkspaceProject.h"
 #include "app/AssetThumbnail.h"
-#include "module/ModuleRegistry.h"
-#include "module/ModuleRuntime.h"
 #include "optics/PrismDemo.h"
 #include "pathtracer/ProgressiveRenderer.h"
 #include "render/Camera.h"
 #include "render/Renderer.h"
-#include "runtime/RenderQueue.h"
+#include "runtime/RenderJob.h"
 #include "scene/Scene.h"
 #include "scene/SceneDocument.h"
 
@@ -59,6 +57,24 @@ public:
     int runRasterSequence(const RenderJob& job, const std::string& cancelEvent = {});
 
 private:
+    struct Automation;
+    struct TestInput {
+        glm::vec2 button{-1.0f};
+        int phase{0};
+        int temporalMotionPhase{0};
+        bool mouseDown{false};
+    };
+    TestInput guideCutInput_, spatialInput_;
+
+    static std::string lowercase(std::string value);
+    void configureStartup();
+    bool loadStartupScene(const std::filesystem::path& initialModel);
+    void configureCapture();
+    void updateImports(bool& frameStarterModel);
+    void releaseUnusedModels();
+    void updateAnimation();
+    void drawEditor(Automation& automation);
+    void checkGpuPreview(const RendererSettings& previewSettings);
     void initializeWindow();
     void initializeGui();
     void initializeRenderer();
@@ -68,21 +84,31 @@ private:
     void drawMainMenu();
     void drawWorkspaceToolbar();
     void processEditorCommands();
-    void submitRenderJob(const std::filesystem::path& path);
-    void updateRenderQueue();
-    void cancelRenderJob(std::uint64_t id = 0U);
+    void setGlassSettings(const EditorCommand& command);
+    void setRasterizationSettings(const EditorCommand& command);
+    void setPostProcessingSettings(const EditorCommand& command);
+    void setPbrEnvironmentSettings(const EditorCommand& command);
+    void setDirectionalLightSettings(const EditorCommand& command);
+    void setMaterialSettings(const EditorCommand& command);
+    void setStageSettings(const EditorCommand& command);
+    void setEntityTransform(const EditorCommand& command);
+    void selectRenderJobAsset(const EditorCommand& command);
+    void activityChanged(const EditorCommand& command);
+    void setCpuPreviewSettings(const EditorCommand& command);
     void applyVsync(bool enabled);
     void drawScenePanel();
     void drawAssetsPanel();
-    void drawShaderPackageInspector();
-    bool recompileWorkspaceShaderScene();
     void drawEditorLayout();
     void newEmptyScene();
     SceneDocument captureSceneDocument() const;
     bool saveCurrentScene();
     bool saveSceneAs();
+    std::filesystem::path createSceneDirectoryFromDialog();
+    void newProjectSceneFromDialog();
     bool saveSceneTo(const std::filesystem::path& path);
-    bool openScene(const std::filesystem::path& path);
+    bool openScene(const std::filesystem::path& path, bool registerWorkspacePackage = true);
+    bool openProject(const std::filesystem::path& path);
+    void newProjectFromDialog();
     void openSceneFromDialog();
     void rememberRecentScene(const std::filesystem::path& path);
     std::filesystem::path recentScenePath() const;
@@ -91,65 +117,46 @@ private:
     SceneEntityId pickEntity(const std::vector<RenderItem>& items, int width, int height, int x, int y);
     void materializeStressEntities(std::vector<RenderItem>& items);
     bool editorInteractionRegression();
-    void runPhysicsWorkbenchAcceptance();
-    int physicsUiPhase_{0};
-    bool physicsUiChanged_{false};
-    void interactPhysicsControl(bool valueChanged);
-    int physicsTemporalFrame_{0};
-    void advancePhysicsTemporalAcceptance();
-    void capturePhysicsTemporalAcceptance();
-    bool pluginActivationRegression();
-    bool pluginParameterRegression();
-    bool waterPluginRegression();
-    void interactWaterParameters(const std::vector<iris::PluginControlBounds>& controls);
-    bool nprRegression();
-    void interactNprParameters(const std::vector<iris::PluginControlBounds>& controls);
-    bool shaderTransactionAcceptance();
+    void frameCamera(EditorCameraFrameTarget target);
+    std::vector<RenderItem> prepareRenderItems();
     void drawInspectorPanel();
-    void drawViewportPanel();
+    void drawObjectSettings();
+    void drawRendererSettings();
+    void drawAdvancedRendererSettings();
+    void drawViewportPanel(Automation& automation);
     void drawBufferPreviewPanel();
     bool runLightEntityAcceptance(const std::filesystem::path& directory);
-    void runShaderSceneAcceptance(const std::filesystem::path& directory);
-    void runShaderSourceMapAcceptance(const std::filesystem::path& directory);
-    void runShaderParameterAcceptance(const std::filesystem::path& directory);
-    void runExternalShaderPackageAcceptance(const std::filesystem::path& directory);
-    void runShaderPackageReloadAcceptance(const std::filesystem::path& directory);
-    void runShaderHistoryAcceptance(const std::filesystem::path& directory);
-    void runShaderSequenceAcceptance(const std::filesystem::path& directory);
-    void drawShaderRuntimeInspector();
-    void drawShaderMaterialInspector(const SceneEntity& entity);
-    void runShaderMaterialAcceptance(const std::filesystem::path& directory);
-    void runShaderMaterialWorkspaceAcceptance(const std::filesystem::path& directory);
-    bool finishShaderMaterialWorkspaceAcceptance();
-    void interactShaderMaterialWorkspace(int phase, int frame);
-    void runEnscapeShaderSceneAcceptance(const std::filesystem::path& directory);
     void updateViewportCameraNavigation();
-    void drawModulePanel();
-    void drawRigidBodyInspector(const SceneEntity& entity);
-    // Aggregates the structured diagnostics the application already owns: import
-    // diagnostics, render task history, frame/pass profile and the module log. It never
-    // invents a state that no subsystem reported.
     void drawLogProfilePanel();
-    // Drives the active module against the discardable runtime scene for the current
-    // frame and keeps the Viewport on that scene. Never writes back to the edit scene.
-    void updateModulePreview();
-    void synchronizeModulePlayback();
-    bool modulePreviewEnabled() const { return !activeModuleId_.empty(); }
-    const Scene& viewportScene() const;
-    // Automation entry point for the module preview: `MYRENDERER_MODULE`,
-    // `MYRENDERER_MODULE_SEED` and `MYRENDERER_TIMELINE_FRAME`.
-    void applyModuleEnvironmentOverrides();
     std::uint64_t cpuPreviewInputSignature(int width, int height) const;
     void updateCpuPreview(int width, int height);
     void uploadCpuPreviewTexture();
     void exportCpuPreview();
+    void drawCpuExportDialog();
     EditorCpuPreviewSettingsPayload cpuPreviewSettings() const;
     void captureReferenceComparison(int width, int height);
     void drawOrientationGizmo();
+    void requestTransform(SceneEntityId id, const SceneTransform& transform);
+    void drawTransformTools();
+    bool drawTransformGizmo(const Camera& camera, float aspect);
+
+    enum class TransformMode { Move, Rotate, Scale };
+    TransformMode transformMode_{TransformMode::Move};
+    bool showTransform_{true};
+    struct TransformDrag {
+        SceneEntityId entity;
+        int axis; // 0..2 for XYZ, 3 for the center handle
+        SceneTransform start;
+        glm::vec2 mouse;
+        glm::vec2 direction;
+        float unitsPerPixel;
+    };
+    std::optional<TransformDrag> transformDrag_;
     void drawAboutPopup();
     void drawDiagnostics();
 
     void discoverModels();
+    const WorkspaceAssetCatalog* assetBrowserCatalog();
     void updateWorkspaceAssetViews();
     void updateAssetThumbnail();
     void requestAssetThumbnail(const WorkspaceAssetRecord& asset);
@@ -163,19 +170,12 @@ private:
     void resetObjectTransform();
     void rebuildSceneEntities();
     void syncSceneEntities(const glm::mat4& normalization);
-    void activatePrismDemoPreset(bool loadFixture);
     void activateGlassCausticsPreset();
-    void applyStylizedPreset(StylizedPreset preset);
     void applyVolumeGlassPreset(VolumeGlassPreset preset);
     void activateLightStressPreset(bool loadFixture);
     void activateInstanceStressPreset(bool loadFixture);
     void rebuildLocalLights();
-    void deactivatePrismDemoPreset();
-    void updatePrismDemoOptics();
-    void applyPrismOpticalPreset(PrismOpticalPreset preset);
-    void restorePrismHeroShot();
-    void writePrismBenchmarkReport();
-    void updatePrismReelFrame();
+    void writeRendererBenchmarkReport();
 
     GLFWwindow* window_{nullptr};
     bool guiInitialized_{false};
@@ -185,82 +185,42 @@ private:
     std::unique_ptr<Renderer> renderer_;
     // `MYRENDERER_CLOUD_EXTINCTION`. Read in the constructor, applied in `initializeRenderer`,
     // because the renderer owns the value and does not exist yet when the environment is parsed.
-    bool cloudMarchExtinctionOverridden_{false};
-    float cloudMarchExtinctionOverride_{0.0f};
     std::unique_ptr<GpuModel> model_;
-    std::vector<std::unique_ptr<GpuModel>> importedModels_;
+    // GL owners stay on the context thread. Each GPU model retains its immutable key.
+    std::unordered_map<const ModelData*, std::unique_ptr<GpuModel>> importedModels_;
+    const GpuModel* gpuModelFor(const ModelData* asset) const;
+    std::vector<RenderItem> buildRenderItems() const;
     bool resetEditorLayout_{false};
     bool emptySceneSession_{false};
     bool loadedSceneDocument_{false};
     bool focusObjectTab_{false};
     bool focusRendererTab_{false};
+    bool expandAdvancedSettings_{false};
     bool focusBuffersTab_{false};
     std::filesystem::path pendingBufferExportDirectory_;
     int bufferExportWarmup_{3};
     bool bufferDrawerInteractionComplete_{false};
     int lightUiInteractionPhase_{0};
     bool lightUiInteractionComplete_{false};
-    std::filesystem::path shaderTransactionSources_;
-    std::filesystem::path shaderTransactionOutput_;
     int shaderRetryInteractionPhase_{0};
     bool shaderRetryInteractionComplete_{false};
-    bool focusPluginsTab_{false};
-    int pendingGlslControlsScrollFrames_{0};
     bool focusAssetsTab_{false};
-    bool focusRenderQueueTab_{false};
-    bool focusModulesTab_{false};
-    bool focusModuleTab_{false};
     bool focusLogTab_{false};
     EditorSession editorSession_;
-    // Statically linked module set. The Modules panel and the Content Browser read
-    // manifests from here; the runtime creates instances by stable id.
-    ModuleRegistry moduleRegistry_{createBuiltinModuleRegistry()};
-    ModuleRuntime moduleRuntime_{moduleRegistry_};
-    // Module preview state: the selection and its parameter overrides are the module's
-    // input identity, so any change rebuilds the runtime scene from the edit scene.
-    std::string activeModuleId_;
-    std::vector<ModuleParameterOverride> moduleParameterOverrides_;
-    std::uint32_t moduleSeed_{20260919U};
-    std::uint64_t moduleInputRevision_{0U};
-    std::uint64_t moduleBuiltRevision_{0U};
-    std::uint64_t moduleBuiltSceneGeneration_{0U};
-    std::size_t moduleBuiltEntityCount_{0U};
-    std::string moduleMessage_{"No module is active."};
-    bool showPhysicsColliders_{false};
-    std::unique_ptr<RenderQueue> renderQueue_;
-    std::array<char, 1024> renderJobPathBuffer_{};
-    std::string renderQueueMessage_{"No Render Job submitted."};
     std::array<char, 128> contentSearch_{};
     int contentCategory_{0};
     std::string contentExtensionFilter_;
     int contentSortMode_{0};
     bool contentGridView_{true};
     bool contentFoldersExpanded_{true};
+    std::filesystem::path contentFolder_;
+    std::filesystem::path selectedWorkspaceFolder_;
+    std::optional<WorkspaceProject> workspaceProject_;
     std::filesystem::path selectedWorkspaceAsset_;
     WorkspaceAssetCatalog workspaceAssets_;
+    WorkspaceAssetCatalog standaloneAssets_;
+    std::filesystem::path standaloneAssetRoot_;
     bool scrollWorkspaceSelection_{false};
-    WorkspaceShaderPackage workspaceShaderPackage_;
-    std::string shaderWorkspaceMessage_{"No workspace compile requested"};
-    std::string shaderWorkspaceFileMessage_;
-    std::vector<ShaderSourceDiagnostic> shaderWorkspaceDiagnostics_;
-    std::vector<ShaderSourceMap> shaderWorkspaceSourceMaps_;
-    int inspectedShaderLine_{0};
-    std::vector<std::string> shaderDiagnosticContext_;
-    int shaderDiagnosticUiPhase_{0};
-    int shaderParameterUiPhase_{0};
-    bool shaderParameterUiFloatChanged_{false}, shaderParameterUiBoolChanged_{false};
-    int shaderWorkspaceUiPhase_{0};
-    int shaderWorkspaceCompileAttempts_{0};
-    bool shaderWorkspaceLastCompileAccepted_{false};
-    std::uint64_t workspaceShaderGeneration_{0};
-    std::uint64_t workspaceShaderRuntimeRevision_{0};
-    int shaderHistoryUiPhase_{0};
-    int shaderMouseUiPhase_{0};
-    bool shaderHistoryUiPassed_{false};
-    std::filesystem::path inspectedShaderFile_;
-    int shaderBrowserInteractionPhase_{0};
-    int shaderBrowserUiFrames_{0};
-    std::uint64_t shaderBrowserInitialGeneration_{0};
     std::uint64_t thumbnailCacheGeneration_{0U};
     struct UploadedThumbnail {
         std::uint64_t key{0U};
@@ -305,32 +265,15 @@ private:
     // batch frame can be compared byte for byte.
     std::filesystem::path pendingCpuPreviewExportPath_;
     int pendingScreenshotWarmupFrames_{0};
-    bool presentationSnapshotCaptured_{false};
     int pendingEditorScreenshotWarmupFrames_{3};
     // `MYRENDERER_EDITOR_SCREENSHOT_SCROLL`: Inspector scroll offset used while an automated
     // editor capture is pending, so a capture can reach a section below the fold.
     float pendingEditorScreenshotScroll_{0.0f};
     std::filesystem::path benchmarkOutputPath_;
-    std::filesystem::path prismReelFramesDirectory_;
     std::filesystem::path referenceComparisonDirectory_;
     std::vector<std::filesystem::path> availableModels_;
     std::vector<std::filesystem::path> availableScenes_;
     std::array<char, 1024> modelPathBuffer_{};
-    std::array<char, 4096> shaderMaterialPathBuffer_{};
-    SceneEntityId shaderMaterialInspectorEntity_{invalidSceneEntityId};
-    int shaderMaterialWorkspacePhase_{0};
-    int waterUiPhase_{0};
-    int waterUiFrames_{0};
-    float waterUiInitialAmplitude_{0.f};
-    int nprUiPhase_{0};
-    int nprUiFrames_{0};
-    float nprUiInitialValue_{0.0f};
-    std::filesystem::path shaderMaterialWorkspaceDirectory_;
-    std::size_t shaderMaterialWorkspaceEntityCount_{0};
-    int shaderMaterialUiFrames_{0};
-    int shaderMaterialUiPhase_{0};
-    bool shaderMaterialUiEdited_{false};
-    bool shaderMaterialUiCleared_{false};
     std::string statusMessage_{"Ready"};
     std::string gpuDescription_;
     std::vector<ModelDiagnostic> modelDiagnostics_;
@@ -397,15 +340,22 @@ private:
     int benchmarkWarmupFrames_{60};
     int benchmarkMeasurementFrames_{180};
     int benchmarkRenderedFrames_{0};
-    int prismReelFrameIndex_{0};
-    int prismReelFrameCount_{360};
-    int prismReelWarmupFrames_{8};
     int referenceComparisonWarmupFrames_{2};
     std::uint32_t referenceComparisonSamples_{128U};
     std::uint32_t referenceComparisonMaxDepth_{8U};
     std::uint32_t referenceComparisonSeed_{20260915U};
 
     pathtracer::RenderTask cpuPreviewTask_;
+    pathtracer::RenderTask cpuExportTask_;
+    std::filesystem::path cpuExportPath_;
+    std::string cpuExportMessage_;
+    bool openCpuExportDialog_{false};
+    bool cpuExportPending_{false};
+    bool cpuExportCancelled_{false};
+    int cpuExportWidth_{1280};
+    int cpuExportHeight_{720};
+    int cpuExportSpp_{64};
+    int cpuExportDepth_{8};
     std::shared_ptr<const pathtracer::RenderProgress> cpuPreviewProgress_;
     std::uint64_t cpuPreviewObservedSignature_{0U};
     std::uint64_t cpuPreviewTaskSignature_{0U};
@@ -433,7 +383,6 @@ private:
     bool cpuPreviewRestartRequested_{true};
 
     bool showAbout_{false};
-    bool showImGuiDemo_{false};
     bool hierarchyPanelOpen_{true};
     bool inspectorPanelOpen_{true};
     bool assetsPanelOpen_{true};
@@ -450,7 +399,6 @@ private:
     bool prismCameraLocked_{true};
     bool prismModelVisible_{true};
     bool benchmarkMode_{false};
-    bool prismReelMode_{false};
     bool referenceComparisonMode_{false};
     bool referenceComparisonComplete_{false};
     bool referenceComparisonFailed_{false};

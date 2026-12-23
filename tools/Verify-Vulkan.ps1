@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param(
-    [ValidateSet('msvc','gcc')][string]$Compiler='msvc',
+    [ValidateSet('msvc')][string]$Compiler='msvc',
     [Parameter(Mandatory=$true)][string]$LayerDirectory,
     [switch]$Raster,
     [switch]$RayQuery,
@@ -13,7 +13,7 @@ $layerPath=(Resolve-Path -LiteralPath $LayerDirectory).Path
 if(!(Test-Path -LiteralPath (Join-Path $layerPath 'VkLayer_khronos_validation.json'))){
     throw 'LayerDirectory must contain VkLayer_khronos_validation.json and its runtime library'
 }
-$buildName=@{msvc='build-ci-msvc';gcc='build-mingw'}[$Compiler]
+$buildName='build-ci-msvc'
 if(!$OutputDirectory){$OutputDirectory=".local/verification/vulkan-$Compiler"}
 $outputPath=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $outputPath | Out-Null
@@ -24,7 +24,7 @@ try {
     $target=if($RayQuery){'IrisVulkanRayQueryAcceptance'}elseif($Raster){'IrisVulkanRasterAcceptance'}else{'IrisVulkanSmoke'}
     & cmake --build $buildName --config Release --target $target --parallel 6 *> (Join-Path $outputPath 'build.log')
     if($LASTEXITCODE -ne 0){throw "Vulkan build failed; see $outputPath/build.log"}
-    $program=Join-Path $root ($buildName+$(if($Compiler -eq 'msvc'){'/Release/'}else{'/'})+$target+'.exe')
+    $program=Join-Path $root ($buildName+'/Release/'+$target+'.exe')
     # The layer search path applies only to the child. No registry or user
     # environment changes, and no parallel GPU/build/resource-copy operation.
     $runPath=Join-Path $outputPath ('run-'+[Guid]::NewGuid().ToString('N'))

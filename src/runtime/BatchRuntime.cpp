@@ -1,3 +1,4 @@
+#include "IrisBuildIdentity.h"
 #include "asset/RuntimePaths.h"
 #include "asset/InputManifest.h"
 #ifdef IRIS_HAS_VULKAN
@@ -22,7 +23,7 @@
 #include "pathtracer/SceneSnapshotCapture.h"
 #include "render/Camera.h"
 #include "scene/SceneDocument.h"
-#include "runtime/ModuleRunReportJson.h"
+#include "scene/SceneCapabilities.h"
 
 #define RAPIDJSON_NAMESPACE myrenderer_batch_runtime_json
 #include <rapidjson/document.h>
@@ -124,183 +125,10 @@ pathtracer::SceneSnapshot loadSnapshot(const RenderJob& job, const SceneDocument
     return builder.finish();
 }
 
-// The module run that produced a frame, plus how its cache entry was treated.
-struct ModuleApplication {
-    ModuleRunReport report;
-    SimulationCacheStatus cacheStatus{SimulationCacheStatus::Disabled};
-    std::string cacheMessage;
-};
-
-// Builds the module-side view of a scene document. Entities carry their resource path but no
-// GPU model, which keeps the module framework independent of the render backend.
-Scene sceneForModule(const SceneDocument& document, const std::filesystem::path& scenePath) {
-    Scene scene;
-    for (const SceneDocumentEntity& entity : document.entities) {
-        const std::string resource = entity.modelResource.empty() || entity.modelResource.rfind("builtin:", 0) == 0
-            ? entity.modelResource : resolveSceneResource(entity.modelResource, scenePath).generic_u8string();
-        scene.createEntityWithId(entity.id, entity.name, nullptr, resource);
-    }
-    for (const SceneDocumentEntity& entity : document.entities) {
-        SceneEntity* target = scene.find(entity.id);
-        if (target == nullptr) continue;
-        target->parent = entity.parent;
-        target->transform = entity.transform;
-        target->light = entity.light;
-        target->rigidBody = entity.rigidBody;
-        target->tint = entity.tint;
-        target->visible = entity.visible;
-        target->castsShadow = entity.castsShadow;
-        target->instanceCandidate = entity.instanceCandidate;
-    }
-    scene.updateWorldTransforms();
-    return scene;
-}
-
-// Copies the module's local transforms and tints back into the per-frame document, so
-// the existing snapshot path renders the simulated frame. Nothing is written to disk
-// and the editor's own scene is not involved.
-void applyModuleResult(const Scene& scene, SceneDocument& document) {
-    for (SceneDocumentEntity& entity : document.entities) {
-        const SceneEntity* source = scene.find(entity.id);
-        if (source == nullptr) continue;
-        entity.transform = source->transform;
-        entity.light = source->light;
-        entity.tint = source->tint;
-    }
-}
-
-void applyModulePresentation(const ModuleRuntime& runtime, SceneDocument& document) {
-    CameraOrbitState camera;
-    RendererSettings renderer;
-    runtime.applyPresentation(document.camera, document.renderer, camera, renderer);
-    document.camera = camera;
-    document.renderer = renderer;
-}
-
-// Applies the job's module to `document` for `frame`.
-//
-// With `job.simulationCache` set, a matching baked frame is reused instead of stepping
-// the module: the cached entities are copied in and then *verified* by re-hashing the
-// result. A cache whose key differs is never reused silently — the frame is simulated
-// again and the mismatch is reported with the exact input that changed.
-bool applyJobModule(
-    const RenderJob& job,
-    SceneDocument& document,
-    int frame,
-    const ModuleRegistry* modules,
-    ModuleApplication& applied,
-    std::string& error
-) {
-    if (job.module.id.empty()) {
-        if (!document.moduleId.empty()) {
-            error = "Scene has a module; Batch requires explicit Render Job module configuration (id, seed, parameters)";
-            return false;
-        }
-        return true;
-    }
-    if (modules == nullptr) {
-        error = "Render Job requires module '" + job.module.id
-            + "' but no module registry is available";
-        return false;
-    }
-    ModuleRuntime runtime(*modules);
-    if (!runtime.configure(job.module.id, job.module.parameters, job.module.seed, error)) {
-        return false;
-    }
-    const Scene scene = sceneForModule(document, job.scenePath);
-
-    // The cache key needs the authored scene hash, which a faithful runtime copy
-    // reproduces exactly, so it is available before any module work happens. The key is
-    // always built by the runtime itself: assembling it here once let a newly added key
-    // field (the parameter fingerprint) default to zero and silently mismatched every
-    // baked entry.
-    if (!job.simulationCache.empty()) {
-        SimulationCache cache;
-        std::string cacheError;
-        SimulationCacheStatus status = SimulationCacheStatus::Missing;
-        std::string message = "No simulation cache at " + job.simulationCache.string();
-        if (std::filesystem::is_regular_file(job.simulationCache)) {
-            if (!loadSimulationCache(job.simulationCache, cache, cacheError)) {
-                status = SimulationCacheStatus::Stale;
-                message = "Simulation cache is unusable: " + cacheError;
-            } else {
-                runtime.configureTimeline(job.startFrame, job.endFrame, job.framesPerSecond);
-                const SimulationCacheKey requested = runtime.cacheKey(sceneContentHash(scene));
-                status = classifySimulationCache(cache, requested, message);
-            }
-        }
-        if (status == SimulationCacheStatus::Hit) {
-            const SimulationCacheFrame* cached = cache.find(frame);
-            if (cached == nullptr) {
-                status = SimulationCacheStatus::Stale;
-                message = "Simulation cache has no frame " + std::to_string(frame);
-            } else if (!runtime.reset(scene, job.startFrame, job.endFrame, job.framesPerSecond, error)) {
-                return false;
-            } else if (runtime.applyCachedFrame(*cached, cacheError)) {
-                applied.report = runtime.report();
-                applied.cacheStatus = SimulationCacheStatus::Hit;
-                applied.cacheMessage = message;
-                applyModuleResult(runtime.runtimeScene().scene(), document);
-                applyModulePresentation(runtime, document);
-                return true;
-            } else {
-                status = SimulationCacheStatus::Stale;
-                message = "Simulation cache frame rejected: " + cacheError;
-            }
-        }
-        applied.cacheStatus = status;
-        applied.cacheMessage = message;
-    }
-
-    if (!runtime.reset(scene, job.startFrame, job.endFrame, job.framesPerSecond, error)) {
-        return false;
-    }
-    if (!runtime.runToFrame(frame, error)) return false;
-    applied.report = runtime.report();
-    applyModuleResult(runtime.runtimeScene().scene(), document);
-    applyModulePresentation(runtime, document);
-    return true;
-}
-
-
-
 } // namespace
 
 // Bakes the job's module over its whole frame range into `job.simulationCache`.
-bool bakeJobSimulation(
-    const RenderJob& job,
-    const ModuleRegistry* modules,
-    SimulationCache& cache,
-    std::string& error,
-    const CancellationToken* cancellation
-) {
-    if (job.module.id.empty()) {
-        error = "This Render Job does not drive a module; nothing to bake";
-        return false;
-    }
-    if (modules == nullptr) {
-        error = "Render Job requires module '" + job.module.id
-            + "' but no module registry is available";
-        return false;
-    }
-    SceneDocument document;
-    if (!loadSceneDocument(job.scenePath, document, error)) return false;
-    ModuleRuntime runtime(*modules);
-    if (!runtime.configure(job.module.id, job.module.parameters, job.module.seed, error)) {
-        return false;
-    }
-    const Scene scene = sceneForModule(document, job.scenePath);
-    if (cancellation) runtime.setCancellationCheck([cancellation] { return cancellation->isCancellationRequested(); });
-    SimulationCache prepared;
-    const bool completed = runtime.bakeSimulation(
-        scene, job.startFrame, job.endFrame, job.framesPerSecond, prepared, error
-    );
-    if (completed && cancellation && cancellation->isCancellationRequested()) {
-        error = "Module bake cancelled"; return false;
-    }
-    if (completed) cache = std::move(prepared);
-    return completed;
-}
+
 
 std::filesystem::path outputStemFor(const std::filesystem::path& base,
                                     pathtracer::RenderOutput output) {
@@ -411,19 +239,9 @@ ReportManifestComparison compareReportManifest(const std::filesystem::path& path
         && root["spp"].GetUint() == job.renderSettings.samplesPerPixel
         && root.HasMember("maxDepth") && root["maxDepth"].IsUint()
         && root["maxDepth"].GetUint() == job.renderSettings.maxDepth
-        // The module manifest is part of the frame identity: a changed module id, API
-        // version, build id or seed must invalidate a resumed frame.
         && root.HasMember("module") && root["module"].IsObject()
         && root["module"].HasMember("id") && root["module"]["id"].IsString()
-        && std::string(root["module"]["id"].GetString()) == job.module.id
-        && (!job.module.id.empty()
-            ? root["module"].HasMember("apiVersion") && root["module"]["apiVersion"].IsInt()
-                && root["module"]["apiVersion"].GetInt() == moduleApiVersion
-                && root["module"].HasMember("buildId") && root["module"]["buildId"].IsString()
-                && !std::string(root["module"]["buildId"].GetString()).empty()
-                && root["module"].HasMember("seed") && root["module"]["seed"].IsUint()
-                && root["module"]["seed"].GetUint() == job.module.seed
-            : true);
+        && std::string(root["module"]["id"].GetString()).empty();
     // A frame produced by reusing a cache entry is only valid while the cache is still
     // the one that produced it, so the recorded status must match a fresh lookup.
     comparison.settingsMatch = comparison.settingsMatch
@@ -663,9 +481,6 @@ void atomicWriteReport(const RenderJob& job, const BatchFrameResult& result,
         if (index != 0U) output << ", ";
         output << "\"" << renderOutputName(job.outputs[index]) << "\"";
     }
-    batch_json::StringBuffer moduleBuffer;
-    batch_json::PrettyWriter<batch_json::StringBuffer> moduleWriter(moduleBuffer);
-    writeModuleRunReportJson(moduleWriter, result.module);
     output << "],\n"
            << "  \"formats\": [";
     for (std::size_t index = 0U; index < job.outputFormats.size(); ++index) {
@@ -676,10 +491,8 @@ void atomicWriteReport(const RenderJob& job, const BatchFrameResult& result,
            << (result.gpuBackendReport.empty()?std::string{}:std::string("  \"gpuBackend\": ")+result.gpuBackendReport+",\n")
            << "  \"colorSpace\": \"PNG: reinhard-sRGB; HDR: linear-RGBE; EXR: linear-RGB-float32\",\n"
            << "  \"renderMilliseconds\": " << result.statistics.renderMilliseconds << ",\n"
-           << "  \"module\": " << moduleBuffer.GetString() << ",\n"
-           << "  \"simulationCache\": {\"status\": \""
-           << simulationCacheStatusName(result.cacheStatus) << "\", "
-           << "\"message\": \"" << result.cacheMessage << "\"},\n"
+           << "  \"module\": {\"id\": \"\"},\n"
+           << "  \"simulationCache\": {\"status\": \"Disabled\", \"message\": \"\"},\n"
            << "  \"status\": \"Complete\"\n"
            << "}\n";
     output.close();
@@ -710,34 +523,16 @@ const char* batchOutputRecoveryActionName(BatchOutputRecoveryAction action) {
     return "Unknown";
 }
 
-bool validateRenderJobAssets(const RenderJob& job, std::string& error,
-                             const ModuleRegistry* modules) {
+bool validateRenderJobAssets(const RenderJob& job, std::string& error) {
     try {
         SceneDocument document;
         std::string loadError;
         if (!loadSceneDocument(job.scenePath, document, loadError)) {
             throw std::runtime_error(loadError);
         }
-        if (job.module.id.empty() && !document.moduleId.empty())
-            throw std::runtime_error("Scene has a module; Batch requires explicit Render Job module configuration (id, seed, parameters)");
-        (void)loadSnapshot(job, document);
-        if (!job.module.id.empty()) {
-            if (modules == nullptr) {
-                throw std::runtime_error(
-                    "Render Job requires module '" + job.module.id
-                    + "' but no module registry is available"
-                );
-            }
-            // Parameter ids, kinds and ranges are only knowable once the module has
-            // declared them, so validation configures a throwaway instance.
-            ModuleRuntime runtime(*modules);
-            if (!runtime.configure(job.module.id, job.module.parameters, job.module.seed, error)) {
-                return false;
-            }
-            if (job.module.id == rigidBodyModuleId
-                && !runtime.reset(sceneForModule(document, job.scenePath), job.startFrame, job.endFrame, job.framesPerSecond, error))
-                return false;
-        }
+        if (!job.module.id.empty() || !document.moduleId.empty() || !job.simulationCache.empty() || document.playback.prismEnabled)
+            throw std::runtime_error("Module/simulation/spectral workflows have been removed: " + job.module.id + document.moduleId);
+        if (!validateCoreRendererSettings(document.renderer, error)) return false;
         error.clear();
         return true;
     } catch (const std::exception& exception) {
@@ -747,8 +542,7 @@ bool validateRenderJobAssets(const RenderJob& job, std::string& error,
 }
 
 static bool runRenderJobFrameImpl(const RenderJob& job, int frame, BatchFrameResult& result,
-                       std::string& error, const CancellationToken* cancellation,
-                       const ModuleRegistry* modules,GpuTemporalSession* session) {
+                       std::string& error, const CancellationToken* cancellation,GpuTemporalSession* session) {
     result = BatchFrameResult{};
     result.frame = frame;
     if (job.renderer != "cpu-path-traced" && job.renderer != "gpu-path-traced") {
@@ -778,6 +572,12 @@ static bool runRenderJobFrameImpl(const RenderJob& job, int frame, BatchFrameRes
             if(!job.loadedSourceFingerprint.empty() && gpuInputs->files.at(std::filesystem::absolute(job.sourcePath).lexically_normal().generic_string()).fingerprint!=job.loadedSourceFingerprint)
                 throw std::runtime_error("GPU Render Job changed since parsing");
         }
+        SceneDocument document;
+        std::string loadError;
+        if (!loadSceneDocument(job.scenePath, document, loadError)) throw std::runtime_error(loadError);
+        if (!job.module.id.empty() || !document.moduleId.empty() || !job.simulationCache.empty() || document.playback.prismEnabled)
+            throw std::runtime_error("Module/simulation/spectral workflows have been removed: " + job.module.id + document.moduleId);
+        if (!validateCoreRendererSettings(document.renderer, loadError)) throw std::runtime_error(loadError);
         const std::filesystem::path base = renderJobFrameStem(job, frame);
         OutputSetInspection inspection = inspectOutputSet(job, frame, base);
         if (inspection.complete && job.resume) {
@@ -802,19 +602,6 @@ static bool runRenderJobFrameImpl(const RenderJob& job, int frame, BatchFrameRes
         }
 
         result.status = BatchFrameStatus::Running;
-        SceneDocument document;
-        std::string loadError;
-        if (!loadSceneDocument(job.scenePath, document, loadError)) {
-            throw std::runtime_error(loadError);
-        }
-        ModuleApplication moduleApplication;
-        if (!applyJobModule(job, document, frame, modules, moduleApplication, error)) {
-            result.status = BatchFrameStatus::Failed;
-            return false;
-        }
-        result.module = moduleApplication.report;
-        result.cacheStatus = moduleApplication.cacheStatus;
-        result.cacheMessage = moduleApplication.cacheMessage;
         std::unique_ptr<pathtracer::ProgressiveRenderer> cpu;
         const pathtracer::RenderImage* rendered = nullptr;
         const pathtracer::RenderImage* spatialImage = nullptr;
@@ -884,14 +671,19 @@ static bool runRenderJobFrameImpl(const RenderJob& job, int frame, BatchFrameRes
                 writer.Key("fingerprint");writer.String(capture::fingerprintBytes(std::string(reinterpret_cast<const char*>(guides->pixels.data()),guides->pixels.size()*sizeof(iris::vulkan::TemporalGuidePixel))).c_str());writer.EndObject();
             }
             writer.Key("programs");writer.StartObject();
-            for(const auto file:{gpu->raygenShaderName(),"pt.rmiss.spv","pt.rchit.spv"}) {
+            const std::string raygenName=gpu->raygenShaderName();
+            const bool masked=raygenName.find("pt-mask.")==0,indexed=raygenName.find("indexed")!=std::string::npos;
+            const char* guideProgram=masked?(indexed?"pt-guides-mask.indexed.comp.spv":"pt-guides-mask.comp.spv"):(indexed?"pt-guides.indexed.comp.spv":"pt-guides.comp.spv");
+            std::vector<const char*> programs{gpu->raygenShaderName(),"pt.rmiss.spv","pt.rchit.spv"};
+            if(masked)programs.push_back("pt-mask.rahit.spv");
+            for(const auto file:programs) {
                 capture::recordInput(shaders/file);
                 const auto key=std::filesystem::absolute(shaders/file).lexically_normal().generic_string();
                 writer.Key(file);writer.String(gpuInputs->files.at(key).fingerprint.c_str());
             }
-            if(guides){const auto file=std::string(gpu->raygenShaderName())=="pt.indexed.rgen.spv"?"pt-guides.indexed.comp.spv":"pt-guides.comp.spv";capture::recordInput(shaders/file);writer.Key(file);writer.String(capture::snapshot(shaders/file).fingerprint.c_str());}
+            if(guides){const auto file=guideProgram;capture::recordInput(shaders/file);writer.Key(file);writer.String(capture::snapshot(shaders/file).fingerprint.c_str());}
             if(accumulatedImage){capture::recordInput(shaders/"pt-temporal.comp.spv");writer.Key("pt-temporal.comp.spv");writer.String(capture::snapshot(shaders/"pt-temporal.comp.spv").fingerprint.c_str());}
-            if(spatialImage || accumulatedImage){for(const auto file:{spatialImage?(job.gpuTemporalDenoise?"pt-spatial.temporal.comp.spv":"pt-spatial.comp.spv"):"pt-temporal.comp.spv",std::string(gpu->raygenShaderName())=="pt.indexed.rgen.spv"?"pt-guides.indexed.comp.spv":"pt-guides.comp.spv"}){if((guides && std::string(file).find("pt-guides")==0) || (accumulatedImage && std::string(file)=="pt-temporal.comp.spv"))continue;capture::recordInput(shaders/file);writer.Key(file);writer.String(capture::snapshot(shaders/file).fingerprint.c_str());}}
+            if(spatialImage || accumulatedImage){for(const auto file:{spatialImage?(job.gpuTemporalDenoise?"pt-spatial.temporal.comp.spv":"pt-spatial.comp.spv"):"pt-temporal.comp.spv",guideProgram}){if((guides && std::string(file).find("pt-guides")==0) || (accumulatedImage && std::string(file)=="pt-temporal.comp.spv"))continue;capture::recordInput(shaders/file);writer.Key(file);writer.String(capture::snapshot(shaders/file).fingerprint.c_str());}}
             writer.EndObject();writer.Key("inputs");writer.StartArray();
             for(const auto& input:gpuInputs->files) {
                 writer.StartObject();writer.Key("path");writer.String(input.first.c_str());
@@ -939,15 +731,14 @@ static bool runRenderJobFrameImpl(const RenderJob& job, int frame, BatchFrameRes
 }
 
 bool runRenderJobFrame(const RenderJob& job,int frame,BatchFrameResult& result,std::string& error,
-    const CancellationToken* cancellation,const ModuleRegistry* modules){
-    return runRenderJobFrameImpl(job,frame,result,error,cancellation,modules,nullptr);
+    const CancellationToken* cancellation){
+    return runRenderJobFrameImpl(job,frame,result,error,cancellation,nullptr);
 }
 
 BatchSequenceResult runRenderJobSequence(
     const RenderJob& job,
     const CancellationToken* cancellation,
-    const BatchSequenceProgressCallback& progress,
-    const ModuleRegistry* modules
+    const BatchSequenceProgressCallback& progress
 ) {
     BatchSequenceResult sequence;
     GpuTemporalSession temporalSession;
@@ -977,7 +768,7 @@ BatchSequenceResult runRenderJobSequence(
         publish(frame, BatchFrameStatus::Running);
         BatchFrameResult frameResult;
         std::string frameError;
-        if (!runRenderJobFrameImpl(job, frame, frameResult, frameError, cancellation, modules,
+        if (!runRenderJobFrameImpl(job, frame, frameResult, frameError, cancellation,
                 job.renderer=="gpu-path-traced" && (job.gpuTemporalDenoise || std::getenv("IRIS_GPU_PT_GUIDES"))?&temporalSession:nullptr)) {
             if (!frameResult.outputDiagnostics.empty()) {
                 sequence.outputDiagnostics.insert(sequence.outputDiagnostics.end(),

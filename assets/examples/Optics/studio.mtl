@@ -1,0 +1,23 @@
+newmtl ivory
+Kd 0.72 0.72 0.69
+Pr 0.8
+
+newmtl red
+Kd 0.66 0.04 0.024
+Pr 0.8
+
+newmtl green
+Kd 0.05 0.42 0.085
+Pr 0.8
+
+newmtl lamp
+Kd 0 0 0
+Pr 0.8
+Ke 16 15 13
+newmtl slate
+Kd 0.075 0.096 0.14
+Pr 0.8
+
+newmtl pearl
+Kd 0.52 0.55 0.59
+Pr 0.8

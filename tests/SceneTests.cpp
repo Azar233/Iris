@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "scene/Scene.h"
+#include "asset/ModelData.h"
 
 namespace {
 
@@ -18,6 +19,19 @@ bool close(float left, float right) {
 
 int main() {
     try {
+        // No GL context: shared mesh data survives deletion of the original instance.
+        Scene assets;
+        auto mesh = std::make_shared<ModelData>();
+        std::weak_ptr<const ModelData> lifetime = mesh;
+        const auto original = assets.createEntity("Mesh", mesh, "mesh.obj");
+        const auto copy = assets.duplicateEntity(original);
+        mesh.reset();
+        require(assets.destroyEntity(original), "could not delete original mesh");
+        require(!lifetime.expired() && assets.find(copy)->model == lifetime.lock(),
+                "instance lost shared CPU data");
+        assets.clear();
+        require(lifetime.expired(), "scene leaked the last CPU asset reference");
+
         Scene scene;
         const auto root = scene.createEntity("Root");
         auto* rootEntity = scene.find(root);

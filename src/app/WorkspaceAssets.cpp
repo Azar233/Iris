@@ -72,14 +72,9 @@ bool isOneOf(const std::string& extension, const std::initializer_list<const cha
 bool classify(const std::filesystem::path& relativePath, WorkspaceAssetCategory& category) {
     const std::string generic = lowercase(relativePath.generic_u8string());
     const std::string extension = lowercase(relativePath.extension().string());
-    if (extension == ".shaderscene" || extension == ".shadermaterial") category = WorkspaceAssetCategory::ShaderScenes;
-    else if (isOneOf(extension, {".glsl", ".frag", ".vert", ".geom"})) category = WorkspaceAssetCategory::Shaders;
+    if (isOneOf(extension, {".glsl", ".frag", ".vert", ".geom"})) category = WorkspaceAssetCategory::Shaders;
     else if (extension == ".myscene") category = WorkspaceAssetCategory::Scenes;
     else if (extension == ".renderjob") category = WorkspaceAssetCategory::RenderJobs;
-    else if (endsWith(generic, ".module.json")) category = WorkspaceAssetCategory::Modules;
-    else if (endsWith(generic, ".simulation.json")) category = WorkspaceAssetCategory::Simulations;
-    else if (isOneOf(extension, {".simcache", ".cache"})) category = WorkspaceAssetCategory::Caches;
-    else if (isOneOf(extension, {".preset", ".cube"})) category = WorkspaceAssetCategory::Presets;
     else if (isOneOf(extension, {".hdr", ".exr"})) category = WorkspaceAssetCategory::Hdri;
     else if (isOneOf(extension, {".obj", ".dae", ".gltf", ".glb"})) {
         category = WorkspaceAssetCategory::Models;
@@ -160,14 +155,9 @@ const char* workspaceAssetCategoryName(WorkspaceAssetCategory category) {
         case WorkspaceAssetCategory::Materials: return "Materials";
         case WorkspaceAssetCategory::Textures: return "Textures";
         case WorkspaceAssetCategory::Hdri: return "HDRI";
-        case WorkspaceAssetCategory::Modules: return "Modules";
-        case WorkspaceAssetCategory::Simulations: return "Simulations";
-        case WorkspaceAssetCategory::Caches: return "Caches";
         case WorkspaceAssetCategory::RenderJobs: return "RenderJobs";
-        case WorkspaceAssetCategory::Presets: return "Presets";
-        case WorkspaceAssetCategory::ShaderScenes: return "ShaderScenes";
         case WorkspaceAssetCategory::Shaders: return "Shaders";
-        case WorkspaceAssetCategory::Count: break;
+        case WorkspaceAssetCategory::Count: return "All assets";
     }
     return "Unknown";
 }
@@ -179,12 +169,7 @@ const char* workspaceAssetCategoryBadge(WorkspaceAssetCategory category) {
         case WorkspaceAssetCategory::Materials: return "MAT";
         case WorkspaceAssetCategory::Textures: return "TEX";
         case WorkspaceAssetCategory::Hdri: return "HDRI";
-        case WorkspaceAssetCategory::Modules: return "MODULE";
-        case WorkspaceAssetCategory::Simulations: return "SIM";
-        case WorkspaceAssetCategory::Caches: return "CACHE";
         case WorkspaceAssetCategory::RenderJobs: return "JOB";
-        case WorkspaceAssetCategory::Presets: return "PRESET";
-        case WorkspaceAssetCategory::ShaderScenes: return "PACKAGE";
         case WorkspaceAssetCategory::Shaders: return "GLSL";
         case WorkspaceAssetCategory::Count: break;
     }
@@ -194,7 +179,8 @@ const char* workspaceAssetCategoryBadge(WorkspaceAssetCategory category) {
 bool WorkspaceAssetCatalog::refresh(const std::filesystem::path& sourceRoot,
                                     std::string& error) {
     try {
-        const std::filesystem::path assetRoot = sourceRoot / "assets";
+        const auto base = projectContent_.empty() ? sourceRoot : projectContent_.parent_path();
+        const auto assetRoot = projectContent_.empty() ? sourceRoot / "assets" : projectContent_;
         if (!std::filesystem::is_directory(assetRoot)) {
             error = "Workspace asset root does not exist: " + assetRoot.string();
             return false;
@@ -203,21 +189,46 @@ bool WorkspaceAssetCatalog::refresh(const std::filesystem::path& sourceRoot,
         std::vector<WorkspaceAssetRecord> candidate;
         std::set<std::string> identities;
         std::unordered_map<std::string,std::string> canonicalKeys;
-        // Package manifests and native shader roots are both project resources.
-        for (const auto& scanRoot : {assetRoot, sourceRoot / "shaders"}) {
+        decltype(folders_) folders;
+        std::vector<std::filesystem::path> roots{assetRoot};
+        if (projectContent_.empty()) roots.push_back(sourceRoot / "shaders");
+        for (const auto& scanRoot : roots) {
         if (!std::filesystem::is_directory(scanRoot)) continue;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                 scanRoot, std::filesystem::directory_options::skip_permission_denied)) {
+        const auto rootFolder = scanRoot.lexically_relative(base);
+        folders[{}].push_back(rootFolder);
+        folders.try_emplace(rootFolder);
+        auto iterator = std::filesystem::recursive_directory_iterator(
+            scanRoot, std::filesystem::directory_options::skip_permission_denied);
+        for (; iterator != std::filesystem::recursive_directory_iterator{}; ++iterator) {
+            const auto& entry = *iterator;
+            const auto relative = rootFolder == "."
+                ? rootFolder / entry.path().lexically_relative(scanRoot)
+                : entry.path().lexically_relative(base);
+            if (projectContent_.empty() && lowercase(relative.generic_u8string()) == "assets/scenes/fixtures") {
+                iterator.disable_recursion_pending();
+                continue;
+            }
+            if (!projectContent_.empty()) {
+                const auto resolved = std::filesystem::weakly_canonical(entry.path()).lexically_relative(projectContent_);
+                if (resolved.empty() || resolved.is_absolute() || *resolved.begin() == "..") {
+                    iterator.disable_recursion_pending();
+                    continue;
+                }
+            }
+            if (entry.is_directory()) {
+                folders[relative.parent_path()].push_back(relative);
+                folders.try_emplace(relative);
+                continue;
+            }
             if (!entry.is_regular_file()) continue;
-            const std::filesystem::path relative = entry.path().lexically_relative(sourceRoot);
             // Stage and regression scenes remain directly loadable by the acceptance tools, but
             // they are implementation fixtures rather than projects a user should choose from the
             // Content Browser or File > Open bundled scene.
-            if (isInternalSceneFixture(relative)) continue;
+            if (projectContent_.empty() && isInternalSceneFixture(relative)) continue;
             WorkspaceAssetCategory category;
             if (!classify(relative, category)) continue;
             const auto canonical=std::filesystem::weakly_canonical(entry.path());
-            const bool shaderAsset=category==WorkspaceAssetCategory::ShaderScenes || category==WorkspaceAssetCategory::Shaders;
+            const bool shaderAsset=category==WorkspaceAssetCategory::Shaders;
             const auto identity=canonicalKey(canonical);
             const bool inserted=identities.insert(identity).second;
             if (shaderAsset && !inserted) continue;
@@ -232,37 +243,12 @@ bool WorkspaceAssetCatalog::refresh(const std::filesystem::path& sourceRoot,
                 entry.path().filename().u8string(),
                 lowercase(entry.path().extension().string()),
                 sizeError ? 0U : size,
-                previewCacheKey(relative, sizeError ? 0U : size,
+                previewCacheKey(projectContent_.empty() ? relative : canonical, sizeError ? 0U : size,
                                 timeError ? std::filesystem::file_time_type{} : modified),
                 false
             });
             canonicalKeys.emplace(pathKey(candidate.back().path),identity);
         }
-        }
-        auto packages=shaderPackages_;
-        for (auto& package:packages) {
-            const auto inspected=inspectWorkspaceShaderPackage(package.manifest);
-            // Keep known dependencies if the Manifest is temporarily missing or malformed.
-            if (inspected.manifestReadable) package=inspected;
-            for (const auto& file:package.files) {
-                WorkspaceAssetCategory category;
-                if (file.role=="Manifest") category=WorkspaceAssetCategory::ShaderScenes;
-                else if (file.role=="Pass source" || file.role=="include") category=WorkspaceAssetCategory::Shaders;
-                else if (file.role=="Texture") category=WorkspaceAssetCategory::Textures;
-                else continue; // README/LICENSE remain visible in the package Inspector.
-                const auto canonical=std::filesystem::weakly_canonical(file.path);
-                const auto identity=canonicalKey(canonical);
-                if (!identities.insert(identity).second) continue;
-                std::error_code fileError;
-                const bool missing=!std::filesystem::is_regular_file(canonical,fileError);
-                const auto size=missing?0U:std::filesystem::file_size(canonical,fileError);
-                const auto bytes=fileError?0U:size;
-                fileError.clear();const auto modified=std::filesystem::last_write_time(canonical,fileError);
-                candidate.push_back({category,canonical,canonical,canonical.filename().u8string(),
-                    lowercase(canonical.extension().u8string()),bytes,
-                    previewCacheKey(canonical,bytes,fileError?std::filesystem::file_time_type{}:modified),missing});
-                canonicalKeys.emplace(pathKey(candidate.back().path),identity);
-            }
         }
         std::sort(candidate.begin(), candidate.end(), [](const auto& left, const auto& right) {
             if (left.category != right.category) return left.category < right.category;
@@ -274,7 +260,8 @@ bool WorkspaceAssetCatalog::refresh(const std::filesystem::path& sourceRoot,
             canonicalIndex.emplace(canonicalKeys.at(pathKey(candidate[index].path)),index);
         records_ = std::move(candidate);
         canonicalIndex_=std::move(canonicalIndex);
-        shaderPackages_=std::move(packages);
+        for (auto& [parent, children] : folders) std::sort(children.begin(), children.end());
+        folders_ = std::move(folders);
         ++generation_;
         error.clear();
         return true;
@@ -283,27 +270,23 @@ bool WorkspaceAssetCatalog::refresh(const std::filesystem::path& sourceRoot,
         return false;
     }
 }
-bool WorkspaceAssetCatalog::registerShaderPackage(const std::filesystem::path& sourceRoot,
-    const std::filesystem::path& manifest,std::string& error) {
-    try {
-        const auto canonical=expandLongPath(std::filesystem::weakly_canonical(manifest));
-        auto package=inspectWorkspaceShaderPackage(canonical);
-        if (!isOneOf(lowercase(canonical.extension().u8string()), {".shaderscene", ".shadermaterial"}) || !package.manifestReadable
-            || !std::filesystem::is_directory(package.root)) {
-            error="Cannot register ShaderScene package: "+canonical.u8string();return false;
-        }
-        auto candidate=*this;
-        auto found=std::find_if(candidate.shaderPackages_.begin(),candidate.shaderPackages_.end(),
-            [&](const auto& entry){return canonicalKey(entry.manifest)==canonicalKey(canonical);});
-        if (found==candidate.shaderPackages_.end()) {
-            if (find(canonical)) {error.clear();return true;} // Already owned by a project scan root.
-            if (candidate.shaderPackages_.size()>=64) {error="Workspace supports at most 64 session ShaderScene packages";return false;}
-            candidate.shaderPackages_.push_back(std::move(package));
-        } else *found=std::move(package);
-        if (!candidate.refresh(sourceRoot,error)) return false;
-        *this=std::move(candidate);return true;
-    } catch (const std::exception& exception) {error="ShaderScene registration failed: "+std::string(exception.what());return false;}
+
+bool WorkspaceAssetCatalog::mountProjectContent(const std::filesystem::path& content, std::string& error) {
+    std::error_code ec;
+    const auto canonical = std::filesystem::canonical(content, ec);
+    if (content.empty() || ec) {
+        error = "Cannot open asset folder: " + content.u8string();
+        return false;
+    }
+    WorkspaceAssetCatalog candidate;
+    candidate.generation_ = generation_;
+    candidate.projectContent_ = canonical;
+    if (!candidate.refresh({}, error)) return false;
+    *this = std::move(candidate);
+    return true;
 }
+
+
 
 std::size_t WorkspaceAssetCatalog::count(WorkspaceAssetCategory category) const {
     return static_cast<std::size_t>(std::count_if(records_.begin(), records_.end(),
@@ -328,12 +311,18 @@ std::vector<const WorkspaceAssetRecord*> WorkspaceAssetCatalog::filter(
     WorkspaceAssetCategory category,
     const std::string& query,
     const std::string& extension,
-    WorkspaceAssetSort sort
+    WorkspaceAssetSort sort,
+    const std::filesystem::path& folder
 ) const {
     std::vector<const WorkspaceAssetRecord*> result;
     const std::string normalizedExtension = lowercase(extension);
     for (const auto& record : records_) {
-        if (record.category != category) continue;
+        if (category != WorkspaceAssetCategory::Count && record.category != category) continue;
+        if (!folder.empty() && record.relativePath.parent_path() != folder) {
+            if (query.empty() || record.relativePath.is_absolute()) continue;
+            const auto relative = record.relativePath.lexically_relative(folder);
+            if (relative.empty() || *relative.begin() == "..") continue;
+        }
         if (!normalizedExtension.empty() && record.extension != normalizedExtension) continue;
         if (!containsInsensitive(record.displayName, query)
             && !containsInsensitive(record.relativePath.generic_u8string(), query)) continue;
@@ -354,7 +343,8 @@ std::vector<std::string> WorkspaceAssetCatalog::extensions(
 ) const {
     std::set<std::string> unique;
     for (const auto& record : records_) {
-        if (record.category == category) unique.emplace(record.extension);
+        if (!projectContent_.empty() && record.relativePath.is_absolute()) continue;
+        if (category == WorkspaceAssetCategory::Count || record.category == category) unique.emplace(record.extension);
     }
     return {unique.begin(), unique.end()};
 }

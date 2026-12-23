@@ -4,6 +4,13 @@
 #extension GL_EXT_ray_query : require
 layout(set=0,binding=5) uniform accelerationStructureEXT sceneAcceleration;
 #endif
+#ifdef IRIS_ALPHA_MASK
+#define IRIS_COVERAGE_BINDING_BASE 6
+#include "ray-coverage.glsl"
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsNoneEXT
+#else
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsOpaqueEXT
+#endif
 #include "frame.glsl"
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -41,9 +48,14 @@ float sunVisibility() {
     vec3 geometric=normalize(cross(dFdx(position),dFdy(position)));
     if(dot(geometric,l)<0)geometric=-geometric;
     rayQueryEXT query;
-    rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsOpaqueEXT,
+    rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsTerminateOnFirstHitEXT|IRIS_OPAQUE_FLAGS,
         255,position+geometric*0.002,0.001,l,100000.0);
-    while(rayQueryProceedEXT(query)) {}
+    while(rayQueryProceedEXT(query)) {
+#ifdef IRIS_ALPHA_MASK
+        if(rayQueryGetIntersectionTypeEXT(query,false)==gl_RayQueryCandidateIntersectionTriangleEXT
+            && covered(rayQueryGetIntersectionInstanceCustomIndexEXT(query,false),rayQueryGetIntersectionPrimitiveIndexEXT(query,false),rayQueryGetIntersectionBarycentricsEXT(query,false),rayQueryGetIntersectionFrontFaceEXT(query,false)))rayQueryConfirmIntersectionEXT(query);
+#endif
+    }
     return rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT?1.0:0.0;
 #else
     return 1.0;

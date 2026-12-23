@@ -1,0 +1,9 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#define IRIS_COVERAGE_BINDING_BASE 13
+#include "ray-coverage.glsl"
+hitAttributeEXT vec2 barycentric;
+void main(){
+    if(!covered(gl_InstanceCustomIndexEXT,gl_PrimitiveID,barycentric,gl_HitKindEXT==gl_HitKindFrontFacingTriangleEXT))ignoreIntersectionEXT;
+}

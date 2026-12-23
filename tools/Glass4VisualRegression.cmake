@@ -56,38 +56,7 @@ function(capture_volume name)
     compare_capture(${name})
 endfunction()
 
-function(capture_caustics name)
-    set(output "${OUTPUT_DIR}/${name}.png")
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -E env
-            MYRENDERER_GLASS3_DEMO=1
-            MYRENDERER_SMOKE_TEST=1
-            MYRENDERER_RENDER_WIDTH=1920
-            MYRENDERER_RENDER_HEIGHT=1080
-            MYRENDERER_SCREENSHOT=${output}
-            MYRENDERER_HIDE_SELECTION_OUTLINE=1
-            MYRENDERER_MSAA=4
-            MYRENDERER_TRANSMISSION=1
-            MYRENDERER_GEOMETRIC_THICKNESS=1
-            MYRENDERER_TWO_INTERFACE_REFRACTION=1
-            MYRENDERER_VOLUME_THICKNESS_SCALE=1.0
-            MYRENDERER_GLASS_PRESET=3
-            MYRENDERER_IOR=1.5
-            MYRENDERER_DISPERSION_ENABLED=1
-            MYRENDERER_DISPERSION=2.0
-            MYRENDERER_CAUSTICS=1
-            MYRENDERER_CAUSTICS_MODE=1
-            MYRENDERER_GLASS_DEBUG=0
-            ${ARGN}
-            "${RENDERER}"
-        WORKING_DIRECTORY "${SOURCE_DIR}"
-        RESULT_VARIABLE capture_result
-    )
-    if(NOT capture_result EQUAL 0)
-        message(FATAL_ERROR "Failed to capture ${name}")
-    endif()
-    compare_capture(${name})
-endfunction()
+
 
 # KHR_materials_volume validation scene: same camera, isolated variables.
 capture_volume(glass4_volume_final)
@@ -102,7 +71,3 @@ capture_volume(glass4_volume_approximate MYRENDERER_TWO_INTERFACE_REFRACTION=0)
 capture_volume(glass4_volume_msaa1 MYRENDERER_MSAA=1)
 
 # Crystal caustics hero: independent Dispersion and Caustics toggles, same camera.
-capture_caustics(glass4_caustics_final)
-capture_caustics(glass4_caustics_dispersion_off MYRENDERER_DISPERSION_ENABLED=0)
-capture_caustics(glass4_caustics_off MYRENDERER_CAUSTICS=0)
-capture_caustics(glass4_caustics_msaa1 MYRENDERER_MSAA=1)

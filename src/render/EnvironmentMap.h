@@ -52,7 +52,6 @@ public:
     //
     // Clouds and camera height do not enter these cloudless probes; the live cloud
     // layer resolves view-dependent parallax separately.
-    void useAtmosphere(const atmosphere::AtmosphereParameters& parameters, bool separateWaterSun = false);
     // Opt-in water gets an additional disk-free specular probe; its direct solar
     // GGX term avoids sparse Monte Carlo hits on the tiny disk. Other materials
     // retain the original probe. HDR sources use the original probe for both.

@@ -17,24 +17,24 @@ glm::mat4 SceneTransform::matrix() const {
 
 SceneEntityId Scene::createEntity(
     std::string name,
-    const GpuModel* model,
+    std::shared_ptr<const ModelData> model,
     std::string modelResource
 ) {
     const SceneEntityId id = nextId_++;
-    return createEntityWithId(id, std::move(name), model, std::move(modelResource));
+    return createEntityWithId(id, std::move(name), std::move(model), std::move(modelResource));
 }
 
 SceneEntityId Scene::createEntityWithId(
     SceneEntityId id,
     std::string name,
-    const GpuModel* model,
+    std::shared_ptr<const ModelData> model,
     std::string modelResource
 ) {
     if (id == invalidSceneEntityId || find(id) != nullptr) return invalidSceneEntityId;
     SceneEntity entity;
     entity.id = id;
     entity.name = std::move(name);
-    entity.model = model;
+    entity.model = std::move(model);
     entity.modelResource = std::move(modelResource);
     entities_.push_back(std::move(entity));
     nextId_ = std::max(nextId_, id + 1U);
@@ -115,27 +115,6 @@ void Scene::updateWorldTransforms() {
         entity.worldTransform = resolveWorldTransform(entity.id, resolving);
         entity.worldTransformInitialized = true;
     }
-}
-
-std::vector<RenderItem> Scene::buildRenderItems() const {
-    std::vector<RenderItem> items;
-    items.reserve(entities_.size());
-    for (const SceneEntity& entity : entities_) {
-        if (entity.model == nullptr) continue;
-        items.push_back(RenderItem{
-            entity.model,
-            entity.worldTransform,
-            entity.tint,
-            entity.visible && entity.enabledByPreset,
-            entity.castsShadow,
-            entity.instanceCandidate,
-            entity.id,
-            entity.previousWorldTransform,
-            entity.motionHistoryValid,
-            entity.shaderMaterial
-        });
-    }
-    return items;
 }
 
 bool Scene::isDescendant(SceneEntityId ancestor, SceneEntityId candidate) const {

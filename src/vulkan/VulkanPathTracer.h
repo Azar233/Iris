@@ -32,6 +32,11 @@ public:
     VulkanPathTracer& operator=(const VulkanPathTracer&)=delete;
     // Returns false when immutable inputs or failed GPU state require a new backend.
     bool restart(const pathtracer::SceneSnapshot&,pathtracer::RenderSettings);
+    // Poll/retire the in-flight preview before a latest-input restart. Never
+    // waits for unfinished GPU work; a completed old preview may be published.
+    bool pollForRestart();
+    // Overlap costly CPU resource checks with the estimated remaining GPU work.
+    bool shouldDeferRestart() const;
     bool renderPass(const std::atomic<bool>* cancel=nullptr,bool readRaw=true);
     // One in-flight sample; false keeps the last completed preview while polling.
     bool renderPreview(float exposure,bool toneMapping,bool wait=false);

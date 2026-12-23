@@ -1,0 +1,153 @@
+{
+  "format": "MyRendererScene",
+  "version": 2,
+  "camera": {
+    "target": [
+      0,
+      0.94,
+      0
+    ],
+    "yawDegrees": 0,
+    "pitchDegrees": 10,
+    "distance": 6.9,
+    "fieldOfViewDegrees": 21.5
+  },
+  "renderer": {
+    "showGrid": false,
+    "showAxes": false,
+    "pbrEnabled": true,
+    "shadowsEnabled": true,
+    "bloom": false,
+    "temporalAaEnabled": false,
+    "gpuPathTracingSpp": 64,
+    "gpuPathTracingDepth": 8,
+    "gpuPathTracingSeed": 20261026,
+    "backgroundColor": [
+      0.22,
+      0.26,
+      0.36
+    ],
+    "iblEnabled": false,
+    "skyboxEnabled": true,
+    "environmentIntensity": 0.18,
+    "diffuseStrength": 0,
+    "lightDirection": [
+      -0.4,
+      -1,
+      0.4
+    ],
+    "localLights": []
+  },
+  "entities": [
+    {
+      "name": "Sphere",
+      "model": "sphere-copper1.gltf",
+      "transform": {
+        "translation": [
+          0,
+          1,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 1
+    },
+    {
+      "name": "Sweep",
+      "model": "sweep.obj",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 2
+    },
+    {
+      "name": "Softbox",
+      "model": "softbox.obj",
+      "transform": {
+        "translation": [
+          -3,
+          3.4,
+          2
+        ],
+        "scale": [
+          1.6,
+          1,
+          4
+        ],
+        "rotationDegrees": [
+          42,
+          0,
+          52
+        ]
+      },
+      "id": 3
+    },
+    {
+      "name": "Strip",
+      "model": "softbox.obj",
+      "transform": {
+        "translation": [
+          3,
+          2,
+          -1
+        ],
+        "scale": [
+          3,
+          1,
+          0.52
+        ],
+        "rotationDegrees": [
+          -18,
+          0,
+          -74
+        ]
+      },
+      "id": 4
+    },
+    {
+      "name": "Top",
+      "model": "softbox.obj",
+      "transform": {
+        "translation": [
+          0,
+          4,
+          -3
+        ],
+        "scale": [
+          3,
+          1,
+          0.65
+        ],
+        "rotationDegrees": [
+          -45,
+          0,
+          0
+        ]
+      },
+      "id": 5
+    }
+  ]
+}

@@ -3,7 +3,7 @@ param(
     [string]$BuildDirectory='build-ci-msvc',
     [Parameter(Mandatory=$true)][string]$LayerDirectory,
     [string]$OutputDirectory='.local/verification/m3a/product',
-    [switch]$Physics
+    [Alias("Physics")][switch]$Turntable
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
@@ -69,25 +69,17 @@ try {
         $vulkanSelections=@(Select-String -LiteralPath "$output/$name.log" -Pattern 'Vulkan actual Workspace backend selection PASS').Count
         if(!(Test-Path "$output/$name.png") -or $vulkanSelections -ne 2 -or !(Select-String -LiteralPath "$output/$name.log" -Pattern 'Vulkan Workspace return to Raster PASS' -Quiet)){throw 'Actual Workspace backend roundtrip or screenshot failed'}
     }
-    if($Physics) {
+    if($Turntable) {
         foreach($run in @('a','b')) {
-            Invoke-Gpu "physics-$run" @('raster-sequence','assets/renderjobs/18_vulkan_rigid_bodies.renderjob','--output',"$output/physics-$run/frame_{frame:04}")
+            Invoke-Gpu "turntable-$run" @('raster-sequence','assets/renderjobs/18_vulkan_turntable.renderjob','--output',"$output/turntable-$run/frame_{frame:04}")
         }
         for($index=0;$index -le 120;++$index) {
             $stem='frame_{0:0000}' -f $index
-            Require-Same "$output/physics-a/$stem.png" "$output/physics-b/$stem.png"
-            $a=Get-Content "$output/physics-a/$stem-report.json" -Raw | ConvertFrom-Json
-            $b=Get-Content "$output/physics-b/$stem-report.json" -Raw | ConvertFrom-Json
-            if("$($a.moduleRun.contentHash)" -ne "$($b.moduleRun.contentHash)" -or $a.vulkan.validationErrors -or !$a.vulkan.synchronizationValidation){throw 'Vulkan physics repeat/validation failed'}
+            Require-Same "$output/turntable-a/$stem.png" "$output/turntable-b/$stem.png"
+            $a=Get-Content "$output/turntable-a/$stem-report.json" -Raw | ConvertFrom-Json
+            $b=Get-Content "$output/turntable-b/$stem-report.json" -Raw | ConvertFrom-Json
+            if("$($a.moduleRun.contentHash)" -ne "$($b.moduleRun.contentHash)" -or $a.vulkan.validationErrors -or !$a.vulkan.synchronizationValidation){throw 'Vulkan turntable repeat/validation failed'}
         }
-        Invoke-Gpu 'physics-workspace' @('assets/scenes/fixtures/33_cpu_rigid_bodies.myscene') @{
-            IRIS_VULKAN_RASTER='1';IRIS_PHYSICS_WORKBENCH_TEST='1';IRIS_PHYSICS_TEMPORAL_DIRECTORY="$output/temporal";
-            MYRENDERER_RENDER_WIDTH='640';MYRENDERER_RENDER_HEIGHT='360'
-        }
-        Require-Same "$output/temporal/phase-32.png" "$output/temporal/phase-35.png"
-        Require-Same "$output/temporal/phase-33.png" "$output/temporal/phase-36.png"
-        Require-Same "$output/temporal/phase-32.png" "$output/physics-a/frame_0000.png"
-        Require-Same "$output/temporal/phase-33.png" "$output/physics-a/frame_0001.png"
         $eventName='Local\IrisVulkanCancel-'+[Guid]::NewGuid().ToString('N')
         $cancelEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$eventName)
         $process=$null
@@ -96,7 +88,7 @@ try {
             $start.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden;$start.WorkingDirectory=$root
             $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
             foreach($argument in @('-E','env',"VK_LAYER_PATH=$layer",'IRIS_VULKAN_REQUIRE_VALIDATION=1',"IRIS_STATE_DIRECTORY=$output/cancel-state",
-                $editor,'raster-sequence',(Join-Path $root 'assets/renderjobs/18_vulkan_rigid_bodies.renderjob'),'--output',"$output/cancel/frame_{frame:04}",'--cancel-event',$eventName)){$start.ArgumentList.Add($argument)}
+                $editor,'raster-sequence',(Join-Path $root 'assets/renderjobs/18_vulkan_turntable.renderjob'),'--output',"$output/cancel/frame_{frame:04}",'--cancel-event',$eventName)){$start.ArgumentList.Add($argument)}
             $process=[Diagnostics.Process]::Start($start)
             $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync();$timer=[Diagnostics.Stopwatch]::StartNew()
             while(!(Test-Path "$output/cancel/frame_0000.png") -and !$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 45){[void]$process.WaitForExit(20)}
@@ -111,7 +103,7 @@ try {
             $cancelEvent.Dispose()
         }
     }
-    [ordered]@{backend='vulkan';guiJobPixelsIdentical=$true;actualWorkspaceSelection=$true;windowWidths=@(1440,1100);physics=$Physics.IsPresent} |
+    [ordered]@{backend='vulkan';guiJobPixelsIdentical=$true;actualWorkspaceSelection=$true;windowWidths=@(1440,1100);turntable=$Turntable.IsPresent} |
         ConvertTo-Json | Set-Content "$output/summary.json" -Encoding utf8
-    Write-Output "Vulkan product Workspace/Job/strict validation PASS; physics=$Physics; evidence $output"
+    Write-Output "Vulkan product Workspace/Job/strict validation PASS; turntable=$Turntable; evidence $output"
 } finally {Pop-Location}

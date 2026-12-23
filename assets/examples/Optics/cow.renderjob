@@ -1,0 +1,32 @@
+{
+  "format": "MyRendererRenderJob",
+  "schemaVersion": 4,
+  "scene": "cow.myscene",
+  "renderer": "cpu-path-traced",
+  "camera": "scene",
+  "resolution": [
+    480,
+    480
+  ],
+  "frames": {
+    "start": 0,
+    "end": 0,
+    "fps": 30
+  },
+  "sampling": {
+    "spp": 256,
+    "maxDepth": 8,
+    "seed": 20261026
+  },
+  "aovs": [
+    "beauty"
+  ],
+  "output": {
+    "path": "../../../.local/gallery/cow_{frame:04}",
+    "formats": [
+      "png"
+    ],
+    "resume": false
+  },
+  "failurePolicy": "stop"
+}

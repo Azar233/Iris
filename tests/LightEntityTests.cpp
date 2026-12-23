@@ -5,8 +5,6 @@
 #include <limits>
 #include <stdexcept>
 #include "scene/SceneDocument.h"
-#include "module/RuntimeScene.h"
-#include "module/SimulationCache.h"
 
 static void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 int main() {
@@ -24,11 +22,6 @@ int main() {
         check(lights.size() == 1 && std::abs(lights[0].position.x + 1) < 1e-5f, "parent translation/rotation not applied");
         check(std::abs(lights[0].direction.x - 1) < 1e-5f, "spot direction not inherited");
         check(std::abs(lights[0].radius - 6) < 1e-5f, "range unexpectedly scaled");
-        RuntimeScene runtime; runtime.resetFrom(scene);
-        check(runtime.scene().find(id)->light.has_value(), "module clone lost light");
-        const auto hash = sceneContentHash(scene);
-        scene.find(id)->light->intensity += 1;
-        check(sceneContentHash(scene) != hash, "light edit did not invalidate module content hash");
         scene.find(id)->visible = false; check(scene.buildLocalLights().empty(), "hidden light still illuminates");
         scene.find(id)->visible = true;
         const auto copy = scene.duplicateEntity(id);
@@ -58,21 +51,9 @@ int main() {
         std::ofstream bad(directory / "invalid.myscene"); bad << json; bad.close();
         check(!loadSceneDocument(directory / "invalid.myscene", loaded, error), "invalid light accepted");
         check(loaded.entities[0].light->range == 6, "failed load replaced existing document");
-        SimulationCache cache; cache.key.moduleId = "light-test"; cache.key.buildId = "test";
-        SimulationCacheFrame frame; frame.frame = 0; frame.contentHash = 1;
-        frame.entities.emplace_back(1, SceneTransform{}, glm::vec3(1), std::optional<SceneLightComponent>(SceneLightComponent{}));
-        frame.entities.emplace_back(2, SceneTransform{}, glm::vec3(1), std::nullopt);
-        frame.entities.emplace_back(3, SceneTransform{}, glm::vec3(1));
-        cache.frames.push_back(frame);
-        check(saveSimulationCache(directory / "light.simcache", cache, error), "light cache save failed");
-        SimulationCache restored;
-        check(loadSimulationCache(directory / "light.simcache", restored, error), "light cache load failed");
-        check(restored.frames[0].entities[0].light && restored.frames[0].entities[0].lightRecorded, "cache lost light parameters");
-        check(!restored.frames[0].entities[1].light && restored.frames[0].entities[1].lightRecorded, "cache lost explicit component removal");
-        check(!restored.frames[0].entities[2].lightRecorded, "legacy cache field interpreted as deletion");
         document.entities[0].light.reset();
         check(saveSceneDocument(file, document, error) && loadSceneDocument(file, loaded, error), "legacy entity load failed");
         check(!loaded.entities[0].light && resolveSceneLocalLights(loaded).size() == 1, "legacy default introduced a new light");
-        std::cout << "Light entities: hierarchy, clone/hash, visibility, budget, persistence and rejection PASS\n";
+        std::cout << "Light entities: hierarchy, duplication, visibility, budget, persistence and rejection PASS\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

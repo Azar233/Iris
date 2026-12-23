@@ -1,5 +1,13 @@
 #version 460
 #extension GL_EXT_ray_tracing : require
+#ifdef IRIS_ALPHA_MASK
+#extension GL_GOOGLE_include_directive : require
+#define IRIS_COVERAGE_BINDING_BASE 13
+#include "ray-coverage.glsl"
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsNoneEXT
+#else
+#define IRIS_OPAQUE_FLAGS gl_RayFlagsOpaqueEXT
+#endif
 layout(set=0,binding=0) uniform accelerationStructureEXT sceneAcceleration;
 struct Triangle {vec4 p0,p1,p2,n0,n1,n2,base,emission,parameters;vec4 uv0,uv1,uv2,tangent0,tangent1,tangent2;ivec4 textures;vec4 transmission,attenuation;uvec4 identity;};
 #ifdef IRIS_PT_INDEXED
@@ -93,6 +101,9 @@ float dielectricFresnel(float c,float ei,float et){
 }
 float emitterPdf(Triangle t,vec3 from,vec3 p){
     vec3 crossProduct=cross(t.p1.xyz-t.p0.xyz,t.p2.xyz-t.p0.xyz);float area=.5*length(crossProduct);
+#ifdef IRIS_ALPHA_MASK
+    if(t.identity.w!=0 && t.parameters.z<.5 && t.parameters.w>.5)crossProduct=-crossProduct;
+#endif
     if(frame.counts.y==0 || area<=5e-9 || !any(greaterThan(t.emission.rgb,vec3(0))))return 0;
     vec3 delta=p-from;float d2=dot(delta,delta);if(d2<=1e-12)return 0;
     float cosine=dot(normalize(crossProduct),-normalize(delta));if(t.parameters.z>.5)cosine=abs(cosine);
@@ -100,7 +111,7 @@ float emitterPdf(Triangle t,vec3 from,vec3 p){
 }
 bool visible(vec3 p,vec3 geometric,vec3 l,float distance,float epsilon){
     hit.ids.x=0;
-    traceRayEXT(sceneAcceleration,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsSkipClosestHitShaderEXT,2,0,0,0,p+geometric*epsilon,epsilon*.5,l,distance,0);
+    traceRayEXT(sceneAcceleration,IRIS_OPAQUE_FLAGS|gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsSkipClosestHitShaderEXT,2,0,0,0,p+geometric*epsilon,epsilon*.5,l,distance,0);
     return hit.ids.x<0;
 }
 // Match the CPU Raw/AOV finite checks before publishing any preview sample.
@@ -129,7 +140,7 @@ void main(){
     vec3 firstAlbedo=vec3(0),firstNormal=vec3(0);float firstDepth=0,previousPdf=0;uint primaryHit=0,pathRays=0,shadowRays=0;
     float minimum=.0001;bool previousDelta=false,mediumActive=false;vec3 previousPosition=origin,mediumColor=vec3(1);float mediumDistance=0;uvec2 mediumIdentity=uvec2(0);
     for(uint depth=0;depth<frame.extent.z;++depth){
-        hit.ids.x=-1;traceRayEXT(sceneAcceleration,gl_RayFlagsOpaqueEXT,1,0,0,0,origin,minimum,direction,1e30,0);++pathRays;
+        hit.ids.x=-1;traceRayEXT(sceneAcceleration,IRIS_OPAQUE_FLAGS,1,0,0,0,origin,minimum,direction,1e30,0);++pathRays;
         if(hit.ids.x<0){
             float weight=depth>0 && !previousDelta && frame.options.y!=0?powerWeight(previousPdf,environmentPdf(direction)):1;
             vec3 contribution=throughput*(depth==0 && frame.options.z==0?frame.background.rgb:environment(direction))*weight;
@@ -145,6 +156,9 @@ Triangle triangle=triangles[instances[hit.ids.x].x+hit.ids.y];
         float distance=hit.data.z;vec3 p=origin+direction*distance;
         if(mediumActive && mediumDistance>0 && !isinf(mediumDistance))throughput*=pow(clamp(mediumColor,vec3(1e-6),vec3(1)),vec3(distance/mediumDistance));
         vec3 geometric=normalize(cross(triangle.p1.xyz-triangle.p0.xyz,triangle.p2.xyz-triangle.p0.xyz));
+#ifdef IRIS_ALPHA_MASK
+        if(triangle.identity.w!=0 && triangle.parameters.z<.5 && triangle.parameters.w>.5)geometric=-geometric;
+#endif
         bool front=dot(geometric,-direction)>0;if(!front)geometric=-geometric;
         vec3 rawGeometric=front?geometric:-geometric;
         vec3 n=triangle.n0.xyz*bary.x+triangle.n1.xyz*bary.y+triangle.n2.xyz*bary.z;
@@ -184,7 +198,11 @@ Triangle triangle=triangles[instances[hit.ids.x].x+hit.ids.y];
             if(dot(n,l)>0 && dot(geometric,l)>0){float pdf;vec3 value=bsdf(n,-direction,l,base,metal,rough,pdf)*opaque,energy=environment(l);pdf*=opaque;
                 if(any(greaterThan(energy,vec3(0)))){++shadowRays;if(visible(p,geometric,l,1e30,epsilon)){contribution=throughput*value*energy*(dot(n,l)/max(lightPdf,1e-30)*powerWeight(lightPdf,pdf));radiance+=contribution;if(depth==0)direct+=contribution;else indirect+=contribution;}}}
             if(frame.counts.y>0){
+#ifdef IRIS_ALPHA_MASK
+                uvec4 emitterItem=emitters[min(uint(nextRandom()*frame.counts.y),frame.counts.y-1)];uint emitter=emitterItem.x;
+#else
                 uint emitter=emitters[min(uint(nextRandom()*frame.counts.y),frame.counts.y-1)].x;
+#endif
                 #ifdef IRIS_PT_INDEXED
 Triangle t=loadTriangle(emitter);
 #else
@@ -193,8 +211,19 @@ Triangle t=triangles[emitter];
 float root=sqrt(nextRandom()),v=nextRandom();
                 vec3 target=(1-root)*t.p0.xyz+v*root*t.p1.xyz+(1-(1-root)-v*root)*t.p2.xyz;
                 vec3 delta=target-p;float d=length(delta);vec3 l=delta/max(d,1e-6);float lightPdf=emitterPdf(t,p,target);
+#ifdef IRIS_ALPHA_MASK
+                vec2 emitterBary=vec2(v*root,root-v*root);if(t.parameters.w>.5)emitterBary=emitterBary.yx;
+                if(emitterItem.w!=0 && !covered(emitterItem.y,emitterItem.z,emitterBary,true))lightPdf=0;
+#endif
                 if(lightPdf>0 && dot(n,l)>0 && dot(geometric,l)>0){float pdf;vec3 value=bsdf(n,-direction,l,base,metal,rough,pdf)*opaque;pdf*=opaque;
+#ifdef IRIS_ALPHA_MASK
+                    // The visibility segment must end at the sampled emitter
+                    // after moving its origin; the original direction self-hits.
+                    vec3 shadowDelta=target-(p+geometric*epsilon);float shadowDistance=length(shadowDelta);
+                    ++shadowRays;if(visible(p,geometric,shadowDelta/max(shadowDistance,1e-6),max(shadowDistance-epsilon,epsilon*.5),epsilon)){
+#else
                     ++shadowRays;if(visible(p,geometric,l,max(d-epsilon,epsilon*.5),epsilon)){
+#endif
                         contribution=throughput*value*t.emission.rgb*(dot(n,l)*powerWeight(lightPdf,pdf)/lightPdf);
                         radiance+=contribution;if(depth==0)direct+=contribution;else indirect+=contribution;}}
             }

@@ -7,9 +7,7 @@
 #include <vector>
 
 #include "runtime/Timeline.h"
-#include "plugin/ShaderSceneHistory.h"
-#include "plugin/ShaderMaterial.h"
-#include "scene/RigidBody.h"
+#include "scene/LegacyRenderSettings.h"
 #include <optional>
 
 enum class EditorRenderBackend {
@@ -74,6 +72,7 @@ enum class EditorCommandType {
     SetCpuPreviewSettings,
     RestartCpuPreview,
     NewScene,
+    NewProjectScene,
     OpenSceneDialog,
     SaveScene,
     SaveSceneAs,
@@ -90,8 +89,7 @@ enum class EditorCommandType {
     DuplicateEntity,
     DeleteEntity,
     SetEntityVisibility,
-    SetEntityParent,
-    SetEntityRigidBody
+    SetEntityParent
 };
 
 enum class EditorCameraFrameTarget {
@@ -415,7 +413,6 @@ struct EditorCommand {
     EditorModuleParameterPayload moduleParameter;
     iris::ShaderSceneHistoryPolicy shaderSceneHistory;
     iris::ShaderMaterialBinding shaderMaterial;
-    std::optional<RigidBodyComponent> rigidBody;
 };
 
 class EditorSession {

@@ -325,15 +325,17 @@ ProgressiveRenderer::TraceResult ProgressiveRenderer::trace(
             );
             const float noL = glm::dot(n, light.direction);
             if (light.valid && noL > 0.0f && glm::dot(hit.geometricNormal, light.direction) > 0.0f) {
-                const float maximumDistance = std::isfinite(light.distance)
-                                                  ? std::max(light.distance - epsilon, epsilon * 0.5f)
-                                                  : light.distance;
-                const Ray shadowRay{
-                    hit.position + hit.geometricNormal * epsilon,
-                    light.direction,
-                    epsilon * 0.5f,
-                    maximumDistance
-                };
+                const glm::vec3 offset = hit.geometricNormal * epsilon;
+                Ray shadowRay{hit.position + offset, light.direction, epsilon * 0.5f, light.distance};
+                if (std::isfinite(light.distance)) {
+                    // Aim from the offset origin to the sampled endpoint. Keeping the old
+                    // direction can intersect the emitter itself before the distance cutoff.
+                    const glm::vec3 segment = light.direction * light.distance - offset;
+                    const float length = glm::length(segment);
+                    if (length > epsilon)
+                        shadowRay.direction = segment / length;
+                    shadowRay.tMax = std::max(length - epsilon, shadowRay.tMin);
+                }
                 ++result.shadowRays;
                 if (!sceneOccluded(shadowRay, &result.bvhTraversal)) {
                     const glm::vec3 bsdfValue = evaluateMaterialBsdf(

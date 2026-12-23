@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "module/ParameterRegistry.h"
+#include "scene/LegacyParameters.h"
 #include "pathtracer/ProgressiveRenderer.h"
 
 enum class RenderJobFailurePolicy {

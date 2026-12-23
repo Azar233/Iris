@@ -24,13 +24,36 @@
 /agent/
 /skills/
 /skill/
-AGENTS.md
-SKILL.md
+# Keep developer notes and extra guides local. License files stay tracked.
+*.md
+!/README.md
 /docs/
-/dictionary.md
-/todolist.md
-/TODO.md
-/PLAN.md
+/notes/
+/reports/
+/artifacts/
+/dist/
+/packages/
+/_CPack_Packages/
+/Testing/
+/_deps/
+/install/
+/.vsconfig.user
+/.idea/
+.env
+.env.*
+!.env.example
+*.pdb
+*.ilk
+*.ipch
+*.py[cod]
+.venv/
+node_modules/
+# Only screenshots embedded in the repository README.
+/assets/readme/*
+!/assets/readme/iris-viewport-transform.png
+!/assets/readme/optics/
+/assets/readme/optics/ceramic.png
+/assets/readme/optics/copper.png
 /tools/CloudCaptureIllustration.py
 
 # Local generated previews, captures and experiment output
@@ -56,7 +79,6 @@ SKILL.md
 /Iris.language
 /Iris.recent-scene
 /screenshots/
-/todolist.md
 *.log
 
 # Large local DAE samples (supported at runtime, excluded to keep Git lightweight)
@@ -72,3 +94,12 @@ __pycache__/
 /assets/benchmarks/khronos-sponza/
 
 # Do not add a global *.obj rule: OBJ files under assets/models are source assets.
+
+# Retired scene workflows and their local capture scripts
+/tools/M2DHeroPresentation.py
+/tools/M2DPackageAcceptance.ps1
+/tools/M2BSceneJobAcceptance.ps1
+/tools/WorkflowAcceptance.cmake
+/tools/CameraEnvironmentAcceptance.cmake
+/tools/StylizedAcceptance.cmake
+/tools/StylizedBenchmark.cmake

@@ -22,9 +22,37 @@
 #include <algorithm>
 
 #include "app/EditorSession.h"
-#include "render/Renderer.h"
+#include "render/Camera.h"
+#include "render/RendererSettings.h"
 
 namespace EditorDomain {
+
+inline RendererSettings basicWorkspaceRenderSettings() {
+    RendererSettings settings;
+    settings.backgroundColor = glm::vec3(0.045f);
+    settings.ambientStrength = 0.18f;
+    settings.diffuseStrength = 0.32f;
+    settings.specularStrength = 0.0f;
+    settings.skyboxEnabled = false;
+    settings.iblEnabled = false;
+    settings.pbrEnabled = false;
+    settings.shadowsEnabled = false;
+    settings.coloredTransmissionShadowsEnabled = false;
+    settings.transmissionEnabled = false;
+    settings.normalMapping = false;
+    settings.bloom = false;
+    settings.toneMapping = false;
+    settings.showAxes = false;
+    return settings;
+}
+
+inline CameraOrbitState basicWorkspaceCamera() {
+    CameraOrbitState camera;
+    camera.yawDegrees = 34.0f;
+    camera.pitchDegrees = 28.0f;
+    camera.distance = 7.0f;
+    return camera;
+}
 
 inline EditorLightEntitySettingsPayload captureLightEntitySettings(const SceneLightComponent& light) {
     EditorLightEntitySettingsPayload value;

@@ -1,0 +1,175 @@
+{
+  "format": "MyRendererScene",
+  "version": 2,
+  "camera": {
+    "target": [
+      0,
+      0.84,
+      0
+    ],
+    "yawDegrees": 0,
+    "pitchDegrees": 11,
+    "distance": 6.85,
+    "fieldOfViewDegrees": 21.5
+  },
+  "renderer": {
+    "showGrid": false,
+    "showAxes": false,
+    "pbrEnabled": true,
+    "shadowsEnabled": true,
+    "bloom": false,
+    "temporalAaEnabled": false,
+    "gpuPathTracingSpp": 64,
+    "gpuPathTracingDepth": 8,
+    "gpuPathTracingSeed": 20261026,
+    "backgroundColor": [
+      0.44,
+      0.51,
+      0.64
+    ],
+    "iblEnabled": false,
+    "skyboxEnabled": true,
+    "environmentIntensity": 0.5,
+    "diffuseStrength": 0,
+    "lightDirection": [
+      -0.4,
+      -1,
+      0.4
+    ],
+    "localLights": []
+  },
+  "entities": [
+    {
+      "name": "ceramic-1",
+      "model": "ceramic-1.gltf",
+      "transform": {
+        "translation": [
+          -1.95,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 1
+    },
+    {
+      "name": "ceramic-2",
+      "model": "ceramic-2.gltf",
+      "transform": {
+        "translation": [
+          0.0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 2
+    },
+    {
+      "name": "ceramic-3",
+      "model": "ceramic-3.gltf",
+      "transform": {
+        "translation": [
+          1.95,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 3
+    },
+    {
+      "name": "Floor",
+      "model": "floor.obj",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 4
+    },
+    {
+      "name": "Key",
+      "model": "panel.obj",
+      "transform": {
+        "translation": [
+          -2,
+          4,
+          1.6
+        ],
+        "scale": [
+          3,
+          1,
+          1.5
+        ],
+        "rotationDegrees": [
+          24,
+          0,
+          28
+        ]
+      },
+      "id": 5
+    },
+    {
+      "name": "Rim",
+      "model": "panel.obj",
+      "transform": {
+        "translation": [
+          2,
+          4.5,
+          -2
+        ],
+        "scale": [
+          1,
+          1,
+          3
+        ],
+        "rotationDegrees": [
+          -30,
+          0,
+          -30
+        ]
+      },
+      "id": 6
+    }
+  ]
+}

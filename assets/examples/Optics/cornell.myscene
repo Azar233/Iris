@@ -1,0 +1,109 @@
+{
+  "format": "MyRendererScene",
+  "version": 2,
+  "camera": {
+    "target": [
+      0,
+      1,
+      0
+    ],
+    "yawDegrees": 0,
+    "pitchDegrees": 0,
+    "distance": 4.15,
+    "fieldOfViewDegrees": 35
+  },
+  "renderer": {
+    "showGrid": false,
+    "showAxes": false,
+    "pbrEnabled": true,
+    "shadowsEnabled": true,
+    "bloom": false,
+    "temporalAaEnabled": false,
+    "gpuPathTracingSpp": 64,
+    "gpuPathTracingDepth": 8,
+    "gpuPathTracingSeed": 20261026,
+    "backgroundColor": [
+      0.44,
+      0.51,
+      0.64
+    ],
+    "iblEnabled": false,
+    "skyboxEnabled": true,
+    "environmentIntensity": 0,
+    "diffuseStrength": 0,
+    "lightDirection": [
+      -0.4,
+      -1,
+      0.4
+    ],
+    "localLights": []
+  },
+  "entities": [
+    {
+      "name": "Cornell Box",
+      "model": "room.obj",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 1
+    },
+    {
+      "name": "Tall",
+      "model": "block.obj",
+      "transform": {
+        "translation": [
+          -0.36,
+          0,
+          -0.33
+        ],
+        "scale": [
+          0.59,
+          1.18,
+          0.59
+        ],
+        "rotationDegrees": [
+          0,
+          17,
+          0
+        ]
+      },
+      "id": 2
+    },
+    {
+      "name": "Short",
+      "model": "block.obj",
+      "transform": {
+        "translation": [
+          0.37,
+          0,
+          0.33
+        ],
+        "scale": [
+          0.59,
+          0.59,
+          0.59
+        ],
+        "rotationDegrees": [
+          0,
+          -16,
+          0
+        ]
+      },
+      "id": 3
+    }
+  ]
+}

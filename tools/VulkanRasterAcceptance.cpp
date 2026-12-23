@@ -65,6 +65,8 @@ int main(int argc,char** argv) {
             const auto uploadFrameBytes=renderer.statistics().allocatedBytes;
             peak=std::max(peak,uploadFrameBytes);
             require(baseline==render(snapshot(0),320,180,1,true),"Released staging changed the warm image");
+            require(renderer.statistics().meshContentCacheBytes>0 && renderer.statistics().meshContentCacheHits>0
+                && renderer.statistics().meshContentReadBytes>0 && renderer.statistics().meshContentHashBytes==0,"Warm mesh did not compare content without rehashing");
             require(renderer.statistics().allocatedBytes<uploadFrameBytes,"Completed texture uploads remained resident");
             require(render(snapshot(0),640,360,1,true).size()==640U*360*4,"Resize output incorrect");
             require(renderer.statistics().pipelineCreations==0 && renderer.statistics().textureUploads==0 && renderer.statistics().textureDecodes==0,"Resize rebuilt persistent material/pipeline resources");
@@ -91,6 +93,14 @@ int main(int argc,char** argv) {
             std::filesystem::copy_file(root/"shaders/vulkan/raster.frag.spv",shaders/"raster.frag.spv",std::filesystem::copy_options::overwrite_existing);
             require(baseline==render(snapshot(0),320,180,1,true),"Failed shader reload damaged recovery");
             const auto originalMeshes=model->meshes;
+            for(auto& mesh:model->meshes)if(!mesh.indices.empty())std::fill(mesh.indices.begin(),mesh.indices.end(),mesh.indices.front());
+            require(changed(baseline,render(snapshot(0),320,180,1,true))>100,"Same-size index edit reused stale geometry");
+            model->meshes=originalMeshes;
+            require(baseline==render(snapshot(0),320,180,1,true),"Index restore drift");
+            for(auto& mesh:model->meshes)for(auto& part:mesh.submeshes)part.indexCount=0;
+            require(changed(baseline,render(snapshot(0),320,180,1,true))>100,"Same-size submesh range edit reused stale draws");
+            model->meshes=originalMeshes;
+            require(baseline==render(snapshot(0),320,180,1,true),"Submesh range restore drift");
             for(auto& mesh:model->meshes)for(auto& vertex:mesh.vertices)vertex.position.x+=3.0f;
             require(changed(baseline,render(snapshot(0),320,180,1,true))>100,"In-place geometry edit reused stale uploaded vertices");
             model->meshes=originalMeshes;
@@ -207,6 +217,7 @@ int main(int argc,char** argv) {
             const auto triangle=render(snapshot(0,true,false),320,180,1,true,true);
             model=std::make_shared<ModelData>();
             const auto empty=render(snapshot(0,true,false),320,180,1,true);
+            require(renderer.statistics().meshContentCacheBytes==0,"Unused mesh content remained after scene replacement");
             model=originalModel;
             require(changed(triangle,empty)>100,"Front-facing shared glTF textured triangle was culled");
             require(baseline==render(snapshot(0),320,180,1,true),"Restored model scene drift before warm-frame checks");

@@ -9,9 +9,26 @@
 #include <unordered_map>
 #include <utility>
 namespace EditorUi {
+enum class EditorIcon : int {
+    Play, Pause, Step, Reset, Scene, Folder, Model, Image
+};
+
+inline ImVec2 iconUv(EditorIcon icon, bool bottomRight) {
+    const int index = static_cast<int>(icon);
+    return ImVec2((index % 4 + (bottomRight ? 1 : 0)) * 0.25f,
+                  (index / 4 + (bottomRight ? 1 : 0)) * 0.5f);
+}
+
 inline constexpr ImVec2 minimumDockedPanelSize{260.0f, 120.0f};
 inline bool chinese = true;
 inline bool chineseFontAvailable = false;
+// Older scene files can contain the ImGui ID suffix in the built-in ground name.
+inline const char* entityName(const std::string& name) {
+    if (name == "Ground receiver" || name == "地面接收器###Ground receiver")
+        return chinese ? "地面接收器" : "Ground receiver";
+    return name.c_str();
+}
+
 inline void setLanguage(bool value) { chinese = value; std::ofstream(iris::stateFile("language", "MyRenderer.language")) << (value ? "zh-CN" : "en"); }
 inline void initialize(ImGuiIO& io) {
   std::string language; std::ifstream(iris::stateFile("language", "MyRenderer.language")) >> language; chinese = language != "en";
@@ -23,19 +40,17 @@ inline void initialize(ImGuiIO& io) {
 }
 inline const char* label(const char* key) {
   static const std::unordered_map<std::string, std::string> values {
-    {"Rigid body", "刚体"}, {"Enable rigid body", "启用刚体"}, {"Body type", "刚体类型"},
-    {"Collision shape", "碰撞形状"}, {"Collision offset (m)", "碰撞偏移 (m)"},
-    {"Radius (m)", "半径 (m)"}, {"Half extents (m)", "半尺寸 (m)"},
-    {"Friction", "摩擦系数"}, {"Restitution", "弹性系数"}, {"Mass (kg)", "质量 (kg)"},
-    {"Linear damping", "线性阻尼"}, {"Angular damping", "角阻尼"},
-    {"Velocity (m/s)", "初始速度 (m/s)"}, {"Angular velocity (rad/s)", "初始角速度 (rad/s)"},
-    {"Show collision shapes", "显示碰撞形状"},
     {"Hierarchy###Hierarchy", "层级###Hierarchy"},
     {"Inspector###Inspector", "检查器###Inspector"},
     {"Scene###Viewport", "场景###Viewport"},
     {"Content Browser###Assets", "资源浏览器###Assets"},
     {"Project###Workspace", "项目###Workspace"},
     {"New empty scene", "新建空场景###New empty scene"},
+    {"New scene...", "新建场景…###New scene..."},
+    {"New project...", "新建工程…###New project..."},
+    {"Open project or scene...", "打开工程或场景…###Open project or scene..."},
+    {"Open project scene", "打开工程场景###Open project scene"},
+    {"Open project model", "打开工程模型###Open project model"},
     {"Open scene...", "打开场景…###Open scene..."},
     {"Reopen last scene", "恢复最近场景###Reopen last scene"},
     {"Save scene", "保存场景###Save scene"},
@@ -48,6 +63,7 @@ inline const char* label(const char* key) {
     {"Open bundled scene", "打开内置场景###Open bundled scene"},
     {"Reset scene to current model", "以当前模型重置场景###Reset scene to current model"},
     {"Save viewport PNG", "保存视口 PNG###Save viewport PNG"},
+    {"Export CPU path traced image...", "CPU 路径追踪导出…###Export CPU path traced image..."},
     {"Exit", "退出###Exit"},
     {"Reset camera", "重置相机###Reset camera"},
     {"Reset layout", "重置布局###Reset layout"},
@@ -95,7 +111,6 @@ inline const char* label(const char* key) {
     {"Reset transform", "重置变换###Reset transform"},
     {"Auto rotate", "自动旋转###Auto rotate"},
     {"Stage", "舞台###Stage"},
-    {"Ground receiver", "地面接收器###Ground receiver"},
     {"Ground color", "地面颜色###Ground color"},
     {"Ground offset", "地面高度###Ground offset"},
     {"Comparison object", "对比对象###Comparison object"},
@@ -115,6 +130,12 @@ inline const char* label(const char* key) {
     {"Camera", "相机###Camera"},
     {"Runtime", "运行信息###Runtime"},
     {"Lighting & environment", "光照与环境###Lighting & environment"},
+    {"Advanced render settings", "高级渲染设置###Advanced render settings"},
+    {"Renderer core", "核心渲染设置###Renderer core"},
+    {"Render pipeline", "渲染管线###Render pipeline"},
+    {"Ambient occlusion", "环境遮蔽###Ambient occlusion"},
+    {"Temporal anti-aliasing", "时域抗锯齿###Temporal anti-aliasing"},
+    {"Viewport", "视口###ViewportSettings"},
     {"Enscape Cube GLSL study", "Enscape Cube GLSL 场景###Enscape Cube GLSL study"},
     {"GLSL wave height", "GLSL 波高###GLSL wave height"},
     {"GLSL wave frequency", "GLSL 波纹频率###GLSL wave frequency"},
@@ -131,14 +152,14 @@ inline const char* label(const char* key) {
     {"Frame", "聚焦###Frame"},
     {"Save PNG", "保存 PNG###Save PNG"},
     {"Grid", "网格###Grid"},
+    {"Ground receiver", "地面接收器###Ground receiver"},
     {"Ground", "地面###Ground"},
-    {"Axes", "坐标轴###Axes"},
+    {"Compass", "方向标###Compass"},
     {"Frame model", "聚焦主模型###Frame model"},
     {"Wireframe", "线框###Wireframe"},
     {"Back-face culling", "背面剔除###Back-face culling"},
     {"Ground grid", "地面网格###Ground grid"},
     {"Ground plane", "地面###Ground plane"},
-    {"XYZ axes", "XYZ 坐标轴###XYZ axes"},
     {"About Iris", "关于 Iris###About Iris"},
     {"Close", "关闭###Close"},
     {"Import diagnostics", "导入诊断###Import diagnostics"},
@@ -216,7 +237,7 @@ inline void tooltip(const char* key) {
     {"Volume glass material override", "使用全局体积玻璃参数覆盖材质设置。"},
     {"Volume thickness scale", "几何厚度的倍率，影响吸收与透射。"},
     {"White point", "调节光谱合成的白点参考。"},
-    {"XYZ axes + gizmo", "显示世界坐标轴与视角方向标记。"},
+    {"Compass", "显示左下角视角方向标记。"},
     {"Position", "对象相对父对象的位置；无父对象时为世界坐标。"},
     {"Rotation", "对象绕 X、Y、Z 轴旋转的角度，单位为度。"},
     {"Scale", "对象沿各轴的缩放比例。"},

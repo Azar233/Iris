@@ -3,7 +3,7 @@ param(
     [string]$BuildDirectory='build-ci-msvc',
     [Parameter(Mandatory=$true)][string]$LayerDirectory,
     [string]$OutputDirectory='.local/verification/m3b/product',
-    [switch]$Physics,
+    [Alias("Physics")][switch]$Turntable,
     [switch]$Performance,
     [switch]$CancelOnly
 )
@@ -29,7 +29,7 @@ function Test-Cancel {
     try {
         $start=[Diagnostics.ProcessStartInfo]::new('cmake');$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.WorkingDirectory=$root
         $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-        foreach($argument in @('-E','env',"VK_LAYER_PATH=$layer",'IRIS_VULKAN_REQUIRE_VALIDATION=1',"IRIS_STATE_DIRECTORY=$output/state",$editor,'raster-sequence','assets/renderjobs/20_ray_query_rigid_bodies.renderjob','--output',"$output/cancel/frame_{frame:04}",'--cancel-event',$name)){$start.ArgumentList.Add($argument)}
+        foreach($argument in @('-E','env',"VK_LAYER_PATH=$layer",'IRIS_VULKAN_REQUIRE_VALIDATION=1',"IRIS_STATE_DIRECTORY=$output/state",$editor,'raster-sequence','assets/renderjobs/20_ray_query_turntable.renderjob','--output',"$output/cancel/frame_{frame:04}",'--cancel-event',$name)){$start.ArgumentList.Add($argument)}
         $process=[Diagnostics.Process]::Start($start);$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
         $deadline=[DateTime]::UtcNow.AddSeconds(30)
         while(!(Test-Path "$output/cancel/frame_0000.png") -and !$process.HasExited -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 50}
@@ -83,27 +83,19 @@ try {
         }
         if(!(Test-Path "$output/$name.png")){throw 'Workspace screenshot missing'}
     }
-    if($Physics) {
-        foreach($run in @('a','b')){Invoke-Gpu "physics-$run" @('raster-sequence','assets/renderjobs/20_ray_query_rigid_bodies.renderjob','--output',"$output/physics-$run/frame_{frame:04}")}
+    if($Turntable) {
+        foreach($run in @('a','b')){Invoke-Gpu "turntable-$run" @('raster-sequence','assets/renderjobs/20_ray_query_turntable.renderjob','--output',"$output/turntable-$run/frame_{frame:04}")}
         $updates=0
         for($index=0;$index -le 120;++$index){
             $stem='frame_{0:0000}' -f $index
-            Require-Same "$output/physics-a/$stem.png" "$output/physics-b/$stem.png"
-            $a=Get-Content "$output/physics-a/$stem-report.json" -Raw | ConvertFrom-Json
-            $b=Get-Content "$output/physics-b/$stem-report.json" -Raw | ConvertFrom-Json
-            if(!$a.moduleRun.contentHash -or "$($a.moduleRun.contentHash)" -ne "$($b.moduleRun.contentHash)" -or !$a.vulkan.shadows -or !$a.vulkan.synchronizationValidation){throw 'Physics shared pose/backend metadata mismatch'}
+            Require-Same "$output/turntable-a/$stem.png" "$output/turntable-b/$stem.png"
+            $a=Get-Content "$output/turntable-a/$stem-report.json" -Raw | ConvertFrom-Json
+            $b=Get-Content "$output/turntable-b/$stem-report.json" -Raw | ConvertFrom-Json
+            if(!$a.moduleRun.contentHash -or "$($a.moduleRun.contentHash)" -ne "$($b.moduleRun.contentHash)" -or !$a.vulkan.shadows -or !$a.vulkan.synchronizationValidation){throw 'Turntable shared pose/backend metadata mismatch'}
             if($index -gt 0 -and $a.vulkan.blasBuilds){throw 'Rigid transform rebuilt BLAS'}
             $updates+=$a.vulkan.tlasUpdates
         }
-        if($updates -lt 10){throw 'P1 sequence did not exercise TLAS updates'}
-        Invoke-Gpu 'physics-workspace' @('assets/scenes/fixtures/39_ray_query_rigid_bodies.myscene') @{
-            IRIS_VULKAN_RASTER='1';IRIS_PHYSICS_WORKBENCH_TEST='1';IRIS_PHYSICS_TEMPORAL_DIRECTORY="$output/temporal";
-            MYRENDERER_RENDER_WIDTH='640';MYRENDERER_RENDER_HEIGHT='360'
-        }
-        Require-Same "$output/temporal/phase-32.png" "$output/temporal/phase-35.png"
-        Require-Same "$output/temporal/phase-33.png" "$output/temporal/phase-36.png"
-        Require-Same "$output/temporal/phase-32.png" "$output/physics-a/frame_0000.png"
-        Require-Same "$output/temporal/phase-33.png" "$output/physics-a/frame_0001.png"
+        if($updates -lt 10){throw 'Turntable sequence did not exercise TLAS updates'}
         Test-Cancel
     }
     if($Performance) {
@@ -116,7 +108,7 @@ try {
             if($measurement.gpuFrameMeasurements -lt 28){throw 'Benchmark lacks GPU samples'}
         }
     }
-    [ordered]@{backend='vulkan';shadowMethod='ray-query-directional-hard';guiJobPixelsIdentical=$true;actualCheckboxes=$true;windowWidths=@(1440,1100);physics=$Physics.IsPresent;performance=$Performance.IsPresent;buildId=$report.buildId} |
+    [ordered]@{backend='vulkan';shadowMethod='ray-query-directional-hard';guiJobPixelsIdentical=$true;actualCheckboxes=$true;windowWidths=@(1440,1100);turntable=$Turntable.IsPresent;performance=$Performance.IsPresent;buildId=$report.buildId} |
         ConvertTo-Json | Set-Content "$output/summary.json" -Encoding utf8
-    Write-Output "Vulkan Ray Query product PASS; physics=$Physics; performance=$Performance"
+    Write-Output "Vulkan Ray Query product PASS; turntable=$Turntable; performance=$Performance"
 } finally {Pop-Location}

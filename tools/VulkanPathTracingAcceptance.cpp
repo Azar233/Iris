@@ -10,10 +10,9 @@
 #include "io/AssimpImporter.h"
 #include "render/Camera.h"
 #include "pathtracer/SceneSnapshotCapture.h"
+#include "pathtracer/TextureSampling.h"
 #include "runtime/BatchRuntime.h"
 #include "scene/SceneDocument.h"
-#include "runtime/RenderQueue.h"
-#include "app/RasterSequenceProcess.h"
 #include <fstream>
 #include <thread>
 #include <glm/gtc/matrix_transform.hpp>
@@ -29,34 +28,7 @@ double error(const pathtracer::RenderImage& a,const pathtracer::RenderImage& b){
     const auto x=a.linearPixels(),y=b.linearPixels();double sum=0;
     for(std::size_t i=0;i<x.size();++i){const auto d=x[i]-y[i];sum+=glm::dot(d,d);}return std::sqrt(sum/(3*x.size()));
 }
-void queueAcceptance(const std::filesystem::path& out,const std::filesystem::path& scenePath) {
-        const auto queueDirectory=out/"queue";std::filesystem::create_directories(queueDirectory);
-        const auto writeJob=[&](const std::string& name,unsigned spp){
-            const auto path=queueDirectory/(name+".renderjob");std::ofstream file(path);
-            file<<"{\"format\":\"MyRendererRenderJob\",\"schemaVersion\":4,\"scene\":\""<<scenePath.generic_string()
-                <<"\",\"renderer\":\"gpu-path-traced\",\"resolution\":[64,36],\"frames\":{\"start\":0,\"end\":1,\"fps\":30},\"sampling\":{\"spp\":"<<spp<<",\"maxDepth\":4,\"seed\":1},\"aovs\":[\"beauty\",\"normal\"],\"output\":{\"path\":\""
-                <<(queueDirectory/name/"frame_{frame:04}").generic_string()<<"\",\"formats\":[\"png\",\"exr\"],\"resume\":false}}";file.close();return path;
-        };
-        const auto a=writeJob("a",2),b=writeJob("b",2),c=writeJob("cancel",65536);
-        const auto state=queueDirectory/"state.json";std::string message;std::uint64_t ia=0,ib=0,ic=0;
-        {RenderQueue queue(state);queue.setGpuRunner(runRasterSequenceProcess);
-            require(queue.enqueue(a,ia,message),message.c_str());require(queue.enqueue(b,ib,message),message.c_str());
-            require(queue.movePending(ib,-1,message) && queue.entries().front().id==ib,"GPU Queue reorder failed");
-            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(50);
-            while(std::chrono::steady_clock::now()<deadline){queue.update();const auto entries=queue.entries();if(entries[1].status==RenderQueueStatus::Complete)break;require(entries[0].status!=RenderQueueStatus::Failed && entries[1].status!=RenderQueueStatus::Failed,entries[0].message.c_str());std::this_thread::sleep_for(std::chrono::milliseconds(20));}
-            for(const auto& entry:queue.entries())require(entry.status==RenderQueueStatus::Complete && entry.completedFrames==2 && entry.outputCount==10,"GPU Queue publication incomplete");
-            require(queue.enqueue(c,ic,message),message.c_str());queue.update();std::this_thread::sleep_for(std::chrono::seconds(3));require(queue.cancel(ic,message),message.c_str());
-            while(queue.hasActiveJob()){queue.update();std::this_thread::sleep_for(std::chrono::milliseconds(20));}
-            require(queue.entries().back().status==RenderQueueStatus::Cancelled && !std::filesystem::exists(queueDirectory/"cancel"),"GPU Queue cancellation published outputs");
-            writeJob("cancel",2);require(queue.retry(ic,message),message.c_str());
-            while(queue.entries().back().status==RenderQueueStatus::Pending || queue.hasActiveJob()){queue.update();std::this_thread::sleep_for(std::chrono::milliseconds(20));}
-            require(queue.entries().back().status==RenderQueueStatus::Complete,"GPU Queue retry failed");queue.shutdown();
-        }
-        {RenderQueue restored(state);require(restored.restore(message),message.c_str());for(const auto& entry:restored.entries())require(entry.status==RenderQueueStatus::Complete,"GPU Queue restore lost completion");}
-        RenderJob changed;require(loadRenderJob(a,changed,message),message.c_str());changed.loadedSourceFingerprint="bad";
-        require(runRasterSequenceProcess(changed,nullptr,{}).status==BatchFrameStatus::Failed,"Queue accepted stale Job identity");
-        std::cout<<"GPU Queue PASS: real IrisBatch child, reorder, two-frame AOVs, cooperative cancel, retry, persistence, stale-input refusal\n";
-    }
+
 int lifecycle(const std::filesystem::path& root,const std::filesystem::path& out,bool indexed=false) {
     SceneDocument doc;std::string message;
     const auto scenePath=root/(indexed?"assets/benchmarks/m3c/sponza-atrium.myscene":"assets/benchmarks/m3c/stanford-glass.myscene");
@@ -119,6 +91,9 @@ int lifecycle(const std::filesystem::path& root,const std::filesystem::path& out
             if(phase==6)++settings.seed;
             auto scene=snapshot(yaw,x);require(pt.restart(scene,settings),"Compatible restart rebuilt backend");
             require(pt.image().completedSamples==0,"Restart kept old accumulation");
+            require(pt.image().sum.size()==static_cast<std::size_t>(settings.width)*settings.height
+                && std::all_of(pt.image().sum.begin(),pt.image().sum.end(),[](glm::vec3 p){return p==glm::vec3(0);})
+                && std::all_of(pt.image().sampleCounts.begin(),pt.image().sampleCounts.end(),[](unsigned n){return n==0;}),"Lazy zero-sample image exposed a previous generation");
             std::atomic<bool> cancel{true};require(!pt.renderPass(&cancel) && pt.image().completedSamples==0,"Cancelled restart published samples");
             require(pt.renderPass(),"Restart did not render");
             const auto& stats=pt.statistics();require(stats.blasBuilds==0 && stats.tlasBuilds==0,"Restart rebuilt BLAS/TLAS");
@@ -153,8 +128,35 @@ int lifecycle(const std::filesystem::path& root,const std::filesystem::path& out
         require(rejected && pt.image().completedSamples==1,"Invalid restart destroyed current image");
         auto& material=models[0]->materials.at(0);const float ior=material.indexOfRefraction;material.indexOfRefraction+=.1f;
         require(!pt.restart(snapshot(0,0),settings) && pt.image().completedSamples==1,"Volume edit reused stale resources");material.indexOfRefraction=ior;
+        const auto retained=pt.image().sum;
+        auto& vertex=models[0]->meshes.at(0).vertices.at(0);const auto originalVertex=vertex;
+        vertex.position.x+=.25f;
+        require(!pt.restart(snapshot(0,0),settings) && pt.image().sum==retained,"In-place vertex edit reused stale PT resources or lost the image");
+        vertex=originalVertex;
+        vertex.tangent.x+=.25f;
+        require(!pt.restart(snapshot(0,0),settings) && pt.image().sum==retained,"Tangent-only edit reused a cached PT fingerprint or lost the image");
+        vertex=originalVertex;
+        require(pt.restart(snapshot(2,0),settings) && pt.renderPreview(1,true,true) && pt.image().sum==retained,"PT mesh edit recovery drift");
         for(auto output:{pathtracer::RenderOutput::Beauty,pathtracer::RenderOutput::Albedo,pathtracer::RenderOutput::Normal,pathtracer::RenderOutput::Depth,pathtracer::RenderOutput::Direct,pathtracer::RenderOutput::Indirect,pathtracer::RenderOutput::SampleCount,pathtracer::RenderOutput::Variance})
             pathtracer::writeRenderOutput(pt.image(),output,out/("lifecycle-"+std::to_string(round)+"-"+std::to_string(static_cast<int>(output))),{pathtracer::RenderFileFormat::OpenExr});
+        auto previewSettings=settings;previewSettings.samplesPerPixel=2;
+        require(pt.restart(snapshot(2,0),previewSettings),"Chained preview restart refused");
+        pt.setTemporalDenoise(true);pt.setSpatialDenoise(true);pt.setTemporalFrame(0,30,true);
+        require(pt.renderPreview(1,true,true) && pt.completedSamples()==1,"Chained preview lost its first sample");
+        require(pt.statistics().rawReadbackBytes==0 && pt.statistics().guideReadbackBytes==0,"Chained preview read full Raw/Guide");
+        iris::vulkan::VulkanPathTracer chainedReference(root/"shaders/vulkan",snapshot(2,0),previewSettings,true);
+        require(chainedReference.renderPass(),"Chained Raw reference refused");compare(pt.image(),chainedReference.image());
+        pt.renderPreview(1,true,false);pt.setSpatialDenoise(false);pt.setTemporalDenoise(false);
+        require(pt.renderPreview(1,true,true) && pt.completedSamples()==2,"In-flight filter toggle duplicated or skipped a sample");
+        require(chainedReference.renderPass(),"Second chained Raw reference refused");compare(pt.image(),chainedReference.image());
+        displayCheck(pathtracer::makeDisplayRgba8BottomUp(pt.image(),pathtracer::RenderOutput::Beauty));
+        pt.setTemporalDenoise(true);pt.setSpatialDenoise(true);pt.renderPreview(1,true,false);
+        std::atomic<bool> stop{true};pt.renderPass(&stop,false);
+        require(pt.restart(snapshot(3,0),previewSettings),"Cancelled chain did not retire before restart");
+        pt.setTemporalFrame(1,30,true);require(pt.renderPreview(1,true,true) && pt.completedSamples()==1,"Cancelled chain published into the new generation");
+        iris::vulkan::VulkanPathTracer restartedReference(root/"shaders/vulkan",snapshot(3,0),previewSettings,true);
+        require(restartedReference.renderPass(),"Restarted chain reference refused");compare(pt.image(),restartedReference.image());
+        require(!pt.statistics().validationErrors && !pt.statistics().validationWarnings,"Chained preview Core/Sync diagnostics");
     }
     std::cerr<<"Lifecycle GPU finite flag\n";
     {auto c=snapshot(0,0).camera();pathtracer::SceneSnapshotLighting l;l.environment.backgroundColor=glm::vec3(1e30f);
@@ -164,9 +166,10 @@ int lifecycle(const std::filesystem::path& root,const std::filesystem::path& out
         require(rejected && invalid.completedSamples()==0,"GPU nonfinite moment reached preview publication");
         bool rawRefused=false;try{invalid.image();}catch(const std::exception&){rawRefused=true;}require(rawRefused,"Failed GPU accumulation exposed Raw output");
     }
-    {auto camera=snapshot(0,0).camera();pathtracer::SceneSnapshotLighting light;light.environment.backgroundColor=glm::vec3(2);
+    for(const bool filtered:{false,true}){auto camera=snapshot(0,0).camera();pathtracer::SceneSnapshotLighting light;light.environment.backgroundColor=glm::vec3(2);
         pathtracer::SceneSnapshotBuilder builder(camera,light);auto empty=builder.finish();auto tiny=settings;tiny.width=tiny.height=1;tiny.samplesPerPixel=2;
         iris::vulkan::VulkanPathTracer display(root/"shaders/vulkan",empty,tiny,true);
+        display.setTemporalDenoise(filtered);display.setSpatialDenoise(filtered);
         require(display.restart(empty,tiny),"1x1 restart failed");
         bool rejected=false;try{display.renderPreview(std::numeric_limits<float>::max(),true,true);}catch(const std::exception& e){rejected=std::string(e.what()).find("Invalid GPU PT display")!=std::string::npos;}
         require(rejected && display.completedSamples()==1 && display.image().sampleCounts[0]==1,"Display error lost an in-progress Raw sample");
@@ -178,7 +181,6 @@ int lifecycle(const std::filesystem::path& root,const std::filesystem::path& out
         require(display.statistics().rawReadbackBytes==256,"Display-only recovery reread full AOVs");
         std::cout<<"GPU display error recovery, sample-index preservation and 1x1 boundary PASS\n";
     }
-    queueAcceptance(out,scenePath);
     if(indexed){
         const auto missing=out/"missing-indexed";std::filesystem::create_directories(missing);
         for(const auto file:{"pt.rgen.spv","pt.rmiss.spv","pt.rchit.spv"})std::filesystem::copy_file(root/"shaders/vulkan"/file,missing/file);
@@ -337,12 +339,30 @@ int guideAcceptance(const std::filesystem::path& root,const std::filesystem::pat
         require(checkerPt.statistics().validationWarnings==0 && checkerPt.statistics().validationErrors==0,"Material edge validation diagnostics");}
     std::cout<<"GPU PT guides PASS: analytic coverage/depth/normal/identity/motion, rigid/camera/nonuniform/mirrored poses, offscreen/cuts/time/FPS/seed/resize/cancel/recovery, cached paused packet; strict validation\n";return 0;
 }
+#include "VulkanAlphaMaskAcceptance.inc"
 #include "VulkanSpatialAcceptance.inc"
 #include "VulkanTemporalAcceptance.inc"
+#include "VulkanLightUpdateAcceptance.inc"
 int main(int argc,char** argv){try{
-    require(argc==3 || (argc==4 && (std::string(argv[3])=="--lifecycle" || std::string(argv[3])=="--indexed-lifecycle" || std::string(argv[3])=="--extent" || std::string(argv[3])=="--guides" || std::string(argv[3])=="--spatial" || std::string(argv[3])=="--temporal" || std::string(argv[3])=="--temporal-scenes")),"Usage: IrisVulkanPathTracingAcceptance <runtime root> <output directory> [--lifecycle|--indexed-lifecycle|--extent|--guides|--spatial|--temporal|--temporal-scenes]");
+    require(argc==3 || (argc==4 && (std::string(argv[3])=="--lifecycle" || std::string(argv[3])=="--indexed-lifecycle" || std::string(argv[3])=="--extent" || std::string(argv[3])=="--guides" || std::string(argv[3])=="--spatial" || std::string(argv[3])=="--temporal" || std::string(argv[3])=="--temporal-scenes" || std::string(argv[3])=="--preview-chain" || std::string(argv[3])=="--alpha-mask" || std::string(argv[3])=="--alpha-mask-capture" || std::string(argv[3])=="--light-update" || std::string(argv[3])=="--light-baseline" || std::string(argv[3])=="--light-poll")),"Usage: IrisVulkanPathTracingAcceptance <runtime root> <output directory> [--lifecycle|--indexed-lifecycle|--extent|--guides|--spatial|--temporal|--temporal-scenes|--preview-chain|--alpha-mask|--alpha-mask-capture]");
     const auto root=std::filesystem::absolute(argv[1]),out=std::filesystem::absolute(argv[2]);std::filesystem::create_directories(out);
     require(glfwInit()==GLFW_TRUE,"GLFW initialization failed");struct Lifetime{~Lifetime(){glfwTerminate();}} lifetime;
+    if(argc==4 && std::string(argv[3])=="--light-poll")return lightPollAcceptance(root,out);
+    if(argc==4 && (std::string(argv[3])=="--light-update" || std::string(argv[3])=="--light-baseline"))return lightUpdateAcceptance(root,out,std::string(argv[3])=="--light-baseline");
+    if(argc==4 && std::string(argv[3])=="--preview-chain"){
+        pathtracer::SnapshotCamera camera;camera.position={0,5,0};camera.view=glm::lookAt(camera.position,glm::vec3(0),glm::vec3(0,0,-1));
+        pathtracer::SceneSnapshotLighting light;light.environment.backgroundColor=glm::vec3(.5f);
+        pathtracer::SceneSnapshotBuilder builder(camera,light);builder.addModel(std::make_shared<ModelData>(makeGroundPlaneData()),1,"chain plane",glm::mat4(1));
+        pathtracer::RenderSettings settings;settings.width=127;settings.height=73;settings.samplesPerPixel=2;settings.maxDepth=4;settings.seed=20261026;
+        iris::vulkan::VulkanPathTracer pt(root/"shaders/vulkan",builder.finish(),settings,true);
+        pt.setTemporalDenoise(true);pt.setSpatialDenoise(true);pt.setTemporalFrame(0,30,true);
+        require(pt.renderPreview(1,true,true) && pt.completedSamples()==1,"Preview chain did not commit exactly one sample");
+        const auto& stats=pt.statistics();require(stats.validationEnabled && stats.synchronizationValidation && !stats.validationWarnings && !stats.validationErrors,"Preview chain Strict Core/Sync failed");
+        require(!stats.rawReadbackBytes && !stats.guideReadbackBytes,"Preview chain read full Raw/Guide");
+        std::cout<<"GPU preview chain PASS: one sample, no full Raw/Guide readback, Core/Sync warnings=0 errors=0\n";return 0;
+    }
+    if(argc==4 && std::string(argv[3])=="--alpha-mask-capture")return alphaMaskAcceptance(root,out,true);
+    if(argc==4 && std::string(argv[3])=="--alpha-mask")return alphaMaskAcceptance(root,out);
     if(argc==4 && std::string(argv[3])=="--extent")return extentAcceptance(root);
     if(argc==4 && std::string(argv[3])=="--guides")return guideAcceptance(root,out);
     if(argc==4 && std::string(argv[3])=="--spatial")return spatialAcceptance(root,out);
@@ -387,9 +407,9 @@ int main(int argc,char** argv){try{
     }
     {auto s=settings;s.samplesPerPixel=1;iris::vulkan::VulkanPathTracer pt(root/"shaders/vulkan",scene(true),s,true);require(pt.renderPass(),"Empty scene failed");for(auto p:pt.image().linearPixels())require(glm::length(p-lighting.environment.backgroundColor)<1e-6f,"Analytic environment mismatch");}
     {auto s=settings;s.samplesPerPixel=1;iris::vulkan::VulkanPathTracer pt(root/"shaders/vulkan",scene(false,true),s,true);require(pt.renderPass(),"Mirrored instance failed");pathtracer::ProgressiveRenderer mirrored(scene(false,true),s);mirrored.renderPass();const auto a=pt.image().normalPixels(),b=mirrored.image().normalPixels();for(std::size_t i=0;i<a.size();++i)require(glm::length(a[i]-b[i])<1e-3f,"Mirrored normal differs from CPU");}
-    for(int unsupported=0;unsupported<5;++unsupported){
+    for(int unsupported=1;unsupported<5;++unsupported){
         auto& material=cube->materials[0];material.transmissionFactor=0;
-        material.alphaMode=unsupported==0?MaterialAlphaMode::Mask:unsupported==1?MaterialAlphaMode::Blend:MaterialAlphaMode::Opaque;
+        material.alphaMode=unsupported==1?MaterialAlphaMode::Blend:MaterialAlphaMode::Opaque;
         material.baseColorTextureIndex=unsupported==2?0:-1;material.normalTextureIndex=unsupported==3?0:-1;material.metallicRoughnessTextureIndex=unsupported==4?0:-1;
         bool rejected=false;try{iris::vulkan::VulkanPathTracer pt(root/"shaders/vulkan",scene(),settings,true);}catch(const std::exception&){rejected=true;}require(rejected,"Unsupported material accepted");
     }
@@ -407,7 +427,6 @@ int main(int argc,char** argv){try{
         job.outputStemPattern=out/"unsupported-water/frame";job.renderSettings.samplesPerPixel=1;
         BatchFrameResult result;require(!runRenderJobFrame(job,0,result,message) && message.find("water")!=std::string::npos,"GPU Batch silently ignored unsupported water presentation");
         require(!std::filesystem::exists(out/"unsupported-water"),"Unsupported Scene published outputs");}
-    queueAcceptance(out,root/"assets/scenes/fixtures/40_gpu_path_traced.myscene");
     std::cout<<"GPU PT M3-C PASS: two lifetimes, deterministic 64 SPP, analytic environment, mirrored normals, cancellation, eight AOVs, unsupported rejection; RMSE 1="<<firstError<<" 8="<<middleError<<" 64="<<lastError<<" bytes="<<memory<<"; Core/Sync warnings=0 errors=0\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
 

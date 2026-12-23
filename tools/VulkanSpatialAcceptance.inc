@@ -71,6 +71,23 @@ int spatialAcceptance(const std::filesystem::path& root,const std::filesystem::p
     const auto rawError=error(lowRaw,reference.image()),filteredError=error(filtered,reference.image());
     std::cout<<"GPU spatial noise oracle RMSE raw="<<rawError<<" spatial="<<filteredError<<"\n";
     require(rawError>1e-5 && filteredError<rawError*.9,"Spatial noise plane did not reduce RMSE by 10 percent");
+    const auto spatialBytes=pt.statistics().spatialAllocatedBytes;
+    require(spatialBytes>0 && pt.restart(snapshot(),settings),"Warm spatial restart refused");
+    require(pt.statistics().spatialAllocatedBytes==spatialBytes,"Camera restart discarded spatial resources");
+    pt.setSpatialDenoise(true);bool staleRefused=false;
+    try{pt.spatialImage();}catch(const std::exception&){staleRefused=true;}
+    require(staleRefused,"Restart exposed a stale spatial image");
+    require(pt.renderPreview(1,true,true),"Warm spatial restart did not render");
+    require(pt.spatialImage().sum==pt.image().sum,"Warm restart reused a spatial image before the new 1SPP bypass");
+    while(pt.renderPreview(1,true,true)){}
+    compare(pt,"warm-restart");
+    for(const auto size:{glm::uvec2(65,37),glm::uvec2(127,73)}){
+        settings.width=size.x;settings.height=size.y;
+        require(pt.restart(snapshot(),settings),"Warm spatial resize refused");
+        while(pt.renderPass(nullptr,false)){}
+        compare(pt,size.x==65?"warm-resized":"warm-size-restored");
+    }
+    require(pt.statistics().spatialAllocatedBytes==spatialBytes,"Spatial size roundtrip leaked resources");
     for(int lifetime=0;lifetime<2;++lifetime){
         VulkanPathTracer streaming(root/"shaders/vulkan",snapshot(),settings,true);streaming.setSpatialDenoise(true);
         bool toggled=false;
@@ -110,6 +127,13 @@ int spatialAcceptance(const std::filesystem::path& root,const std::filesystem::p
         for(const auto file:{"pt.rgen.spv","pt.rmiss.spv","pt.rchit.spv","pt-guides.comp.spv"})std::filesystem::copy_file(root/"shaders/vulkan"/file,isolated/file);
         VulkanPathTracer missing(isolated,snapshot(),settings,true);while(missing.renderPass(nullptr,false)){}const auto raw=missing.image();missing.setSpatialDenoise(true);bool rejected=false;
         try{missing.spatialImage();}catch(const std::exception&){rejected=true;}require(rejected && missing.image().sum==raw.sum,"Missing spatial shader corrupted Raw");
-        std::filesystem::copy_file(root/"shaders/vulkan/pt-spatial.comp.spv",isolated/"pt-spatial.comp.spv");compare(missing,"shader-recovered");}
+        std::filesystem::copy_file(root/"shaders/vulkan/pt-spatial.comp.spv",isolated/"pt-spatial.comp.spv");compare(missing,"shader-recovered");
+        {std::ofstream broken(isolated/"pt-spatial.comp.spv",std::ios::binary);broken<<"bad!";}
+        require(missing.restart(snapshot(),settings),"Warm spatial shader restart refused");while(missing.renderPass(nullptr,false)){}
+        const auto beforeReload=missing.image();missing.setSpatialDenoise(true);rejected=false;
+        try{missing.spatialImage();}catch(const std::exception&){rejected=true;}
+        require(rejected && missing.image().sum==beforeReload.sum,"Warm spatial shader failure reused stale pipeline or damaged Raw");
+        std::filesystem::copy_file(root/"shaders/vulkan/pt-spatial.comp.spv",isolated/"pt-spatial.comp.spv",std::filesystem::copy_options::overwrite_existing);
+        compare(missing,"shader-reload-recovered");}
     std::cout<<"GPU spatial PASS: independent CPU oracle, noise reduction, Raw isolation, material edges, transmission/miss/coverage/1SPP bypass, raw toggle, cached resolve, 1x1/720p, cancellation and missing-shader recovery; strict validation\n";return 0;
 }

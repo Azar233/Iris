@@ -8,10 +8,10 @@
 
 #include "optics/PrismDemo.h"
 #include "render/Camera.h"
-#include "render/Renderer.h"
+#include "render/RendererSettings.h"
 #include "scene/Scene.h"
-#include "module/ParameterRegistry.h"
-#include "plugin/RenderPluginParameters.h"
+#include "scene/LegacyParameters.h"
+#include "scene/LegacyRenderSettings.h"
 
 inline constexpr const char* myRendererSceneExtension = ".myscene";
 inline constexpr const char* builtinGroundResource = "builtin:ground-plane";
@@ -59,15 +59,13 @@ struct SceneDocument {
 bool saveSceneDocument(
     const std::filesystem::path& path,
     const SceneDocument& document,
-    std::string& error,
-    const iris::RenderPluginParameterCatalog& parameters = iris::builtinRenderPluginParameterCatalog()
+    std::string& error
 );
 
 bool loadSceneDocument(
     const std::filesystem::path& path,
     SceneDocument& document,
-    std::string& error,
-    const iris::RenderPluginParameterCatalog& parameters = iris::builtinRenderPluginParameterCatalog()
+    std::string& error
 );
 
 std::string makeSceneRelativeResource(

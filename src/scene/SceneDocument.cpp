@@ -1,14 +1,10 @@
 #include "asset/InputManifest.h"
 #include "scene/SceneDocument.h"
-#include "optics/CloudNoiseVolume.h"
-#include "optics/CloudLightingLut.h"
-#include "plugin/RenderPluginParameters.h"
-#include "plugin/ShaderScene.h"
-#include "plugin/RenderPlugin.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -46,7 +42,7 @@ void writeMatrix(Writer& writer, const glm::mat4& value) {
 }
 
 void writeRendererSettings(Writer& writer, const RendererSettings& settings,
-    const iris::RenderPluginParameterCatalog& parameters, const std::filesystem::path& scenePath) {
+    const std::filesystem::path& scenePath) {
     writer.StartObject();
     if (!settings.shaderSceneResource.empty() && settings.enscapeCubeShaderEnabled)
         throw std::runtime_error("ShaderScene and Enscape modes are mutually exclusive");
@@ -54,22 +50,6 @@ void writeRendererSettings(Writer& writer, const RendererSettings& settings,
     writer.String(makeSceneRelativeResource(settings.shaderSceneResource, std::filesystem::absolute(scenePath)).c_str());
     writer.Key("enscapeShaderSceneResource");
     writer.String(makeSceneRelativeResource(settings.enscapeShaderSceneResource, std::filesystem::absolute(scenePath)).c_str());
-    if (!settings.shaderSceneParameters.empty()) {
-        iris::ShaderScenePackage package; std::string error;
-        if (!iris::loadShaderScenePackage(std::filesystem::u8path(iris::shaderSceneResourceFor(settings)), package, error))
-            throw std::runtime_error(error);
-        iris::shaderSceneParameterValues(package, settings);
-        writer.Key("shaderSceneParameters"); writer.StartObject(); writer.Key("version"); writer.Int(1);
-        writer.Key("values"); writer.StartArray();
-        for (const auto& entry : settings.shaderSceneParameters) {
-            writer.StartObject(); writer.Key("id"); writer.String(entry.id.c_str());
-            writer.Key("type"); writer.Int(static_cast<int>(entry.value.type)); writer.Key("value");
-            if (entry.value.type == ModuleParameterType::Bool) writer.Bool(entry.value.boolean);
-            else writer.Double(entry.value.number);
-            writer.EndObject();
-        }
-        writer.EndArray(); writer.EndObject();
-    }
     std::string pluginError;
     if (!iris::validateShaderSceneHistoryPolicy(settings.shaderSceneHistory, pluginError)) throw std::runtime_error(pluginError);
     writer.Key("shaderSceneHistory"); writer.StartObject(); writer.Key("version"); writer.Int(1);
@@ -81,35 +61,28 @@ void writeRendererSettings(Writer& writer, const RendererSettings& settings,
     writer.Key("entries");writer.StartArray();
     for(const auto& entry:settings.renderPlugins){writer.StartObject();writer.Key("id");writer.String(entry.id.c_str());writer.Key("enabled");writer.Bool(entry.enabled);writer.EndObject();}
     writer.EndArray();writer.EndObject();
-    writer.Key("renderPluginParameters"); writer.StartObject();
-    writer.Key("version"); writer.Int(1);
-    writer.Key("entries"); writer.StartArray();
-    for (const auto& catalogEntry : parameters.schemas()) {
-        const auto& schema = catalogEntry.second;
-        writer.StartObject(); writer.Key("id"); writer.String(schema.pluginId.c_str());
-        writer.Key("schemaVersion"); writer.Int(schema.version);
-        writer.Key("values"); writer.StartArray();
-        for (const auto& entry : schema.capture(settings)) {
-            writer.StartObject(); writer.Key("id"); writer.String(entry.id.c_str());
-            writer.Key("type"); writer.Int(static_cast<int>(entry.value.type));
-            writer.Key("value");
-            switch (entry.value.type) {
-                case ModuleParameterType::Bool: writer.Bool(entry.value.boolean); break;
-                case ModuleParameterType::Int: writer.Int(entry.value.integer); break;
-                case ModuleParameterType::Float: writer.Double(entry.value.number); break;
-                case ModuleParameterType::Color: writeVec3(writer, entry.value.color); break;
-                case ModuleParameterType::Enum: writer.String(entry.value.text.c_str()); break;
-                case ModuleParameterType::Asset: {
-                    const auto resource = makeSceneRelativeResource(entry.value.text, std::filesystem::absolute(scenePath));
-                    writer.String(resource.c_str()); break;
-                }
-            }
-            writer.EndObject();
-        }
-        writer.EndArray(); writer.EndObject();
+    if (!settings.legacyPluginParametersJson.empty()) {
+        scene_json::Document legacy;
+        legacy.Parse(settings.legacyPluginParametersJson.c_str());
+        if (legacy.HasParseError() || !legacy.IsObject()) throw std::runtime_error("Invalid retired parameter metadata");
+        writer.Key("renderPluginParameters"); legacy.Accept(writer);
     }
-    writer.EndArray(); writer.EndObject();
     writer.Key("enscapeCubeShaderEnabled"); writer.Bool(settings.enscapeCubeShaderEnabled);
+    // Preserve inactive legacy values without a plugin runtime.
+    writer.Key("enscapeNoiseReduction"); writer.Bool(settings.enscapeCube.noiseReduction);
+    writer.Key("enscapeCubeEnabled"); writer.Bool(settings.enscapeCube.cubeEnabled);
+    writer.Key("enscapeWaveHeight"); writer.Double(settings.enscapeCube.waveHeight);
+    writer.Key("enscapeWaveFrequency"); writer.Double(settings.enscapeCube.waveFrequency);
+    writer.Key("enscapeWaveChoppiness"); writer.Double(settings.enscapeCube.waveChoppiness);
+    writer.Key("enscapeWaveSpeed"); writer.Double(settings.enscapeCube.waveSpeed);
+    writer.Key("enscapeCloudCoverage"); writer.Double(settings.enscapeCube.cloudCoverage);
+    writer.Key("enscapeReflectionStrength"); writer.Double(settings.enscapeCube.reflectionStrength);
+    writer.Key("enscapeUnderwaterClarity"); writer.Double(settings.enscapeCube.underwaterClarity);
+    writer.Key("enscapeSunAzimuthDegrees"); writer.Double(settings.enscapeCube.sunAzimuthDegrees);
+    writer.Key("enscapeSunElevationDegrees"); writer.Double(settings.enscapeCube.sunElevationDegrees);
+    writer.Key("enscapeBloomStrength"); writer.Double(settings.enscapeCube.bloomStrength);
+    writer.Key("enscapeExposure"); writer.Double(settings.enscapeCube.exposure);
+
 #define WRITE_FLOAT(field) writer.Key(#field); writer.Double(settings.field)
 #define WRITE_INT(field) writer.Key(#field); writer.Int(settings.field)
 #define WRITE_BOOL(field) writer.Key(#field); writer.Bool(settings.field)
@@ -176,6 +149,8 @@ void writeRendererSettings(Writer& writer, const RendererSettings& settings,
     WRITE_FLOAT(causticsStrength); WRITE_FLOAT(causticsScale); WRITE_VEC3(causticsDirection);
     WRITE_FLOAT(causticsSharpness); WRITE_BOOL(causticsAnimated);
     WRITE_FLOAT(causticsReceiverPlaneY); WRITE_BOOL(transmissionEnabled);
+    WRITE_BOOL(toneMapping); WRITE_BOOL(bloom);
+    WRITE_FLOAT(exposure); WRITE_FLOAT(bloomThreshold); WRITE_FLOAT(bloomIntensity);
     WRITE_BOOL(skyboxEnabled); writer.Key("environmentPreset"); writer.Int(settings.environmentPreset);
 
     WRITE_BOOL(showPrismIncidentBeam); WRITE_FLOAT(environmentIntensity);
@@ -566,10 +541,7 @@ void readRendererSettings(const scene_json::Value& value, RendererSettings& sett
     settings.atmosphere.cloudShapeBlend = std::clamp(readFloat(value, "cloudShapeBlend", 0.0f), 0.0f, 1.0f);
     if(settings.atmosphere.cloudOfflineNoise && std::lround(settings.atmosphere.cloudNoisePeriod)!=4)
         throw std::runtime_error("Offline cloud noise requires period 4");
-    if(settings.atmosphere.cloudOfflineNoise) {
-        (void)cloud::canonicalNoiseVolume();
-        (void)cloud::canonicalLightingLut();
-    }
+
     settings.atmosphere.cloudGodRaysStrength = std::clamp(readFloat(value, "cloudGodRaysStrength", 0.08f), 0.0f, 1.0f);
     settings.atmosphere.cloudDetailEdge = std::clamp(readFloat(
         value, "cloudDetailEdge", settings.atmosphere.cloudDetailEdge), 0.0f, 1.0f);
@@ -626,13 +598,14 @@ void readRendererSettings(const scene_json::Value& value, RendererSettings& sett
 #undef READ_VEC3
 }
 
-void validateDocument(const SceneDocument& document, const iris::RenderPluginParameterCatalog& parameters) {
+void validateDocument(const SceneDocument& document) {
     for (const auto& resource : {document.renderer.shaderSceneResource, document.renderer.enscapeShaderSceneResource}) {
         if (!resource.empty() && std::filesystem::u8path(resource).extension() == ".shadermaterial")
             throw std::runtime_error("ShaderMaterial cannot replace a fullscreen ShaderScene");
     }
     std::string parameterError;
-    if (!parameters.validateSettings(document.renderer, parameterError)) throw std::runtime_error(parameterError);
+    if (!document.renderer.shaderSceneResource.empty() || !document.renderer.enscapeShaderSceneResource.empty())
+        throw std::runtime_error("ShaderScene packages have been removed; original input retained");
     if (document.moduleId.empty() && !document.moduleParameters.empty()) {
         throw std::runtime_error("Module parameters require a module id");
     }
@@ -669,12 +642,8 @@ void validateDocument(const SceneDocument& document, const iris::RenderPluginPar
         throw std::runtime_error("Scene supports at most 64 combined local lights");
     std::unordered_map<SceneEntityId, SceneEntityId> parents;
     for (const SceneDocumentEntity& entity : document.entities) {
-        iris::validateShaderMaterialBinding(entity.shaderMaterial);
-        if(!entity.shaderMaterial.resource.empty()) {
-            if (!document.moduleId.empty()) throw std::runtime_error("ShaderMaterial does not support Module-generated scenes");
-            if(entity.modelResource.empty() || entity.light)throw std::runtime_error("ShaderMaterial requires a model entity");
-            iris::validateShaderMaterialSettings(document.renderer);
-        }
+        if (!entity.shaderMaterial.resource.empty() || !entity.shaderMaterial.parameters.empty())
+            throw std::runtime_error("Custom ShaderMaterial packages have been removed; original input retained");
         if (entity.id == invalidSceneEntityId || !parents.emplace(entity.id, entity.parent).second) {
             throw std::runtime_error("Scene entity IDs must be unique non-zero values");
         }
@@ -697,12 +666,11 @@ void validateDocument(const SceneDocument& document, const iris::RenderPluginPar
 bool saveSceneDocument(
     const std::filesystem::path& path,
     const SceneDocument& document,
-    std::string& error,
-    const iris::RenderPluginParameterCatalog& parameterCatalog
+    std::string& error
 ) {
     error.clear();
     try {
-        validateDocument(document, parameterCatalog);
+        validateDocument(document);
         scene_json::StringBuffer buffer;
         Writer writer(buffer);
         writer.SetIndent(' ', 2);
@@ -744,7 +712,7 @@ bool saveSceneDocument(
             writer.Key("farPlane"); writer.Double(document.camera.farPlane);
         }
         writer.EndObject();
-        writer.Key("renderer"); writeRendererSettings(writer, document.renderer, parameterCatalog, path);
+        writer.Key("renderer"); writeRendererSettings(writer, document.renderer, path);
         writer.Key("playback"); writer.StartObject();
         writer.Key("animationEnabled"); writer.Bool(document.playback.animationEnabled);
         writer.Key("animationPlaying"); writer.Bool(document.playback.animationPlaying);
@@ -841,19 +809,13 @@ bool saveSceneDocument(
 bool loadSceneDocument(
     const std::filesystem::path& path,
     SceneDocument& document,
-    std::string& error,
-    const iris::RenderPluginParameterCatalog& parameterCatalog
+    std::string& error
 ) {
     error.clear();
     try {
-        if (path.extension() == ".shaderscene") {
-            iris::ShaderScenePackage package;
-            if (!iris::loadShaderScenePackage(path, package, error)) return false;
-            SceneDocument loaded;
-            loaded.renderer.shaderSceneResource = package.manifest.generic_u8string();
-            loaded.playback.animationEnabled = true;
-            document = std::move(loaded); return true;
-        }
+        if (path.extension() == ".shaderscene" || path.extension() == ".shadermaterial")
+            throw std::runtime_error("Custom Shader packages have been removed; original input retained");
+
         capture::recordInput(path);
         std::ifstream stream(path, std::ios::binary);
         if (!stream) throw std::runtime_error("Cannot open scene file");
@@ -938,49 +900,17 @@ bool loadSceneDocument(
         if (const scene_json::Value* renderer = optionalMember(root, "renderer")) {
             readRendererSettings(*renderer, loaded.renderer);
             if (const auto* resource = optionalMember(*renderer, "enscapeShaderSceneResource")) {
-                if (!resource->IsString() || resource->GetStringLength() > 4096
-                    || std::string(resource->GetString(), resource->GetStringLength()).find('\0') != std::string::npos)
-                    throw std::runtime_error("Invalid Enscape ShaderScene resource");
-                if (resource->GetStringLength()) {
-                    loaded.renderer.enscapeShaderSceneResource = resolveSceneResource(resource->GetString(), path).generic_u8string();
-                    iris::ShaderScenePackage package;
-                    if (!iris::loadShaderScenePackage(std::filesystem::u8path(loaded.renderer.enscapeShaderSceneResource), package, error)) throw std::runtime_error(error);
-                    if (package.parameterSource != iris::enscapePluginId) throw std::runtime_error("Enscape package requires matching CPU parameter schema");
-                }
+                if (!resource->IsString() || resource->GetStringLength() != 0)
+                    throw std::runtime_error("Custom Shader packages have been removed; original input retained");
             }
             if (const auto* resource = optionalMember(*renderer, "shaderSceneResource")) {
-                if (!resource->IsString() || resource->GetStringLength() > 4096
-                    || std::string(resource->GetString(), resource->GetStringLength()).find('\0') != std::string::npos)
-                    throw std::runtime_error("Invalid ShaderScene resource");
-                if (resource->GetStringLength()) {
-                    if (loaded.renderer.enscapeCubeShaderEnabled) throw std::runtime_error("ShaderScene and Enscape modes are mutually exclusive");
-                    loaded.renderer.shaderSceneResource = resolveSceneResource(resource->GetString(), path).generic_u8string();
-                    iris::ShaderScenePackage package;
-                    if (!iris::loadShaderScenePackage(std::filesystem::u8path(loaded.renderer.shaderSceneResource), package, error))
-                        throw std::runtime_error(error);
-                }
+                if (!resource->IsString() || resource->GetStringLength() != 0)
+                    throw std::runtime_error("Custom Shader packages have been removed; original input retained");
             }
             if (const auto* parameters = optionalMember(*renderer, "shaderSceneParameters")) {
-                if (!parameters->IsObject() || !parameters->HasMember("version") || !(*parameters)["version"].IsInt()
-                    || (*parameters)["version"].GetInt() != 1 || !parameters->HasMember("values")
-                    || !(*parameters)["values"].IsArray() || (*parameters)["values"].Size() > 16)
-                    throw std::runtime_error("Invalid shaderSceneParameters version/values");
-                for (const auto& item : (*parameters)["values"].GetArray()) {
-                    if (!item.IsObject() || !item.HasMember("id") || !item["id"].IsString()
-                        || !item.HasMember("type") || !item["type"].IsInt() || !item.HasMember("value"))
-                        throw std::runtime_error("Invalid ShaderScene parameter entry");
-                    ModuleParameterOverride entry;
-                    entry.id.assign(item["id"].GetString(), item["id"].GetStringLength());
-                    entry.value.type = static_cast<ModuleParameterType>(item["type"].GetInt());
-                    if (entry.value.type == ModuleParameterType::Bool && item["value"].IsBool()) entry.value.boolean = item["value"].GetBool();
-                    else if (entry.value.type == ModuleParameterType::Float && item["value"].IsNumber()) entry.value.number = static_cast<float>(item["value"].GetDouble());
-                    else throw std::runtime_error("ShaderScene parameter type/value mismatch");
-                    loaded.renderer.shaderSceneParameters.push_back(std::move(entry));
-                }
-                iris::ShaderScenePackage package;
-                if (!iris::loadShaderScenePackage(std::filesystem::u8path(iris::shaderSceneResourceFor(loaded.renderer)), package, error))
-                    throw std::runtime_error(error);
-                iris::shaderSceneParameterValues(package, loaded.renderer);
+                if (!parameters->IsObject() || !parameters->HasMember("values") || !(*parameters)["values"].IsArray()
+                    || !(*parameters)["values"].Empty())
+                    throw std::runtime_error("Custom Shader parameters have been removed; original input retained");
             }
             if (const auto* history = optionalMember(*renderer, "shaderSceneHistory")) {
                 if (!history->IsObject() || history->MemberCount() != 4 || !history->HasMember("version")
@@ -997,62 +927,67 @@ bool loadSceneDocument(
                 if (!iris::validateShaderSceneHistoryPolicy(loaded.renderer.shaderSceneHistory, error)) throw std::runtime_error(error);
             }
             if (const auto* parameters = optionalMember(*renderer, "renderPluginParameters")) {
-                if (!parameters->IsObject() || !parameters->HasMember("version")
-                    || !(*parameters)["version"].IsInt() || (*parameters)["version"].GetInt() != 1
-                    || !parameters->HasMember("entries") || !(*parameters)["entries"].IsArray()
-                    || (*parameters)["entries"].Size() > 64U)
-                    throw std::runtime_error("Unsupported/invalid renderPluginParameters");
-                std::unordered_set<std::string> plugins;
-                for (const auto& plugin : (*parameters)["entries"].GetArray()) {
-                    if (!plugin.IsObject() || !plugin.HasMember("id") || !plugin["id"].IsString()
-                        || !plugin.HasMember("schemaVersion") || !plugin["schemaVersion"].IsInt()
-                        || !plugin.HasMember("values") || !plugin["values"].IsArray()
-                        || plugin["values"].Size() > 64U)
-                        throw std::runtime_error("Invalid plugin parameter entry");
-                    const std::string id(plugin["id"].GetString(), plugin["id"].GetStringLength());
-                    const auto* schema = parameterCatalog.find(id);
-                    if (!schema || !plugins.insert(id).second)
-                        throw std::runtime_error("Unknown/duplicate plugin parameter schema: " + id);
-                    std::vector<ModuleParameterOverride> values;
-                    for (const auto& item : plugin["values"].GetArray()) {
-                        if (!item.IsObject() || !item.HasMember("id") || !item["id"].IsString()
-                            || !item.HasMember("type") || !item["type"].IsInt() || !item.HasMember("value"))
-                            throw std::runtime_error("Invalid plugin parameter value");
-                        ModuleParameterOverride entry;
-                        entry.id = std::string(item["id"].GetString(), item["id"].GetStringLength());
-                        entry.value.type = static_cast<ModuleParameterType>(item["type"].GetInt());
-                        const auto& value = item["value"];
-                        switch (entry.value.type) {
-                            case ModuleParameterType::Bool:
-                                if (!value.IsBool()) throw std::runtime_error("Plugin Bool value required");
-                                entry.value.boolean = value.GetBool(); break;
-                            case ModuleParameterType::Int:
-                                if (!value.IsInt()) throw std::runtime_error("Plugin Int value required");
-                                entry.value.integer = value.GetInt(); break;
-                            case ModuleParameterType::Float:
-                                if (!value.IsNumber()) throw std::runtime_error("Plugin Float value required");
-                                entry.value.number = static_cast<float>(value.GetDouble()); break;
-                            case ModuleParameterType::Color:
-                                entry.value.color = readVec3(item, "value", entry.value.color); break;
-                            case ModuleParameterType::Enum: {
-                                if (!value.IsString()) throw std::runtime_error("Plugin Enum value required");
-                                entry.value.text = std::string(value.GetString(), value.GetStringLength());
-                                break;
-                            }
-                            case ModuleParameterType::Asset:
-                                if (!value.IsString()) throw std::runtime_error("Plugin Asset path required");
-                                entry.value.text = std::string(value.GetString(), value.GetStringLength());
-                                break;
-                            default: throw std::runtime_error("Unsupported plugin parameter type");
+                if (!parameters->IsObject() || !parameters->HasMember("version") || !(*parameters)["version"].IsInt()
+                    || (*parameters)["version"].GetInt() != 1 || !parameters->HasMember("entries")
+                    || !(*parameters)["entries"].IsArray() || (*parameters)["entries"].Size() > 64)
+                    throw std::runtime_error("Invalid retired render parameter metadata");
+                const auto uniqueFields = [](const scene_json::Value& object, unsigned expected) {
+                    if (!object.IsObject() || object.MemberCount() != expected) return false;
+                    std::unordered_set<std::string> names;
+                    for (auto field = object.MemberBegin(); field != object.MemberEnd(); ++field)
+                        if (!names.insert(field->name.GetString()).second) return false;
+                    return true;
+                };
+                if (!uniqueFields(*parameters, 2)) throw std::runtime_error("Duplicate/unknown retired parameter fields");
+                std::unordered_set<std::string> pluginIds;
+                scene_json::StringBuffer buffer;
+                scene_json::Writer<scene_json::StringBuffer> legacyWriter(buffer);
+                legacyWriter.StartObject(); legacyWriter.Key("version"); legacyWriter.Int(1);
+                legacyWriter.Key("entries"); legacyWriter.StartArray();
+                for (const auto& entry : (*parameters)["entries"].GetArray()) {
+                    if (!uniqueFields(entry, 3) || !entry.HasMember("id") || !entry["id"].IsString()
+                        || !entry.HasMember("schemaVersion") || !entry["schemaVersion"].IsInt() || entry["schemaVersion"].GetInt() < 1
+                        || !entry.HasMember("values") || !entry["values"].IsArray() || entry["values"].Size() > 256)
+                        throw std::runtime_error("Invalid retired parameter entry");
+                    const std::string plugin(entry["id"].GetString(), entry["id"].GetStringLength());
+                    if (plugin.empty() || plugin.size() > 128 || !pluginIds.insert(plugin).second)
+                        throw std::runtime_error("Invalid/duplicate retired plugin ID");
+                    std::unordered_set<std::string> ids;
+                    for (const auto& value : entry["values"].GetArray()) {
+                        if (!uniqueFields(value, 3) || !value.HasMember("id") || !value["id"].IsString()
+                            || !value.HasMember("type") || !value["type"].IsInt() || !value.HasMember("value"))
+                            throw std::runtime_error("Invalid retired parameter value");
+                        const std::string id(value["id"].GetString(), value["id"].GetStringLength());
+                        if (id.empty() || id.size() > 128 || !ids.insert(id).second)
+                            throw std::runtime_error("Invalid/duplicate retired parameter ID");
+                        const auto& data = value["value"];
+                        const int type = value["type"].GetInt();
+                        bool valid = false;
+                        if (type == 0) valid = data.IsBool();
+                        else if (type == 1) valid = data.IsInt();
+                        else if (type == 2) valid = data.IsNumber() && std::isfinite(data.GetDouble())
+                            && std::abs(data.GetDouble()) <= std::numeric_limits<float>::max();
+                        else if (type == 3) {
+                            valid = data.IsArray() && data.Size() == 3;
+                            if (valid) for (const auto& channel : data.GetArray()) valid = valid && channel.IsNumber()
+                                && std::isfinite(channel.GetDouble()) && std::abs(channel.GetDouble()) <= std::numeric_limits<float>::max();
+                        } else if (type == 4) valid = data.IsString() && data.GetStringLength() <= 4096;
+                        // Asset parameters need the removed schema to rebase safely on Save As.
+                        if (!valid) throw std::runtime_error("Unsupported/invalid retired parameter; original input retained");
+                        if (plugin == "iris.postprocess") {
+                            if (entry["schemaVersion"].GetInt() != 1) throw std::runtime_error("Unsupported legacy postprocess version");
+                            if (id == "toneMapping" && type == 0) loaded.renderer.toneMapping = data.GetBool();
+                            else if (id == "bloom" && type == 0) loaded.renderer.bloom = data.GetBool();
+                            else if (id == "exposure" && type == 2) loaded.renderer.exposure = data.GetFloat();
+                            else if (id == "bloomThreshold" && type == 2) loaded.renderer.bloomThreshold = data.GetFloat();
+                            else if (id == "bloomIntensity" && type == 2) loaded.renderer.bloomIntensity = data.GetFloat();
+                            else throw std::runtime_error("Unknown/invalid legacy postprocess value");
                         }
-                        values.push_back(std::move(entry));
                     }
-                    bool history = false;
-                    std::string parameterError;
-                    if (!schema->importValues(loaded.renderer, plugin["schemaVersion"].GetInt(), values, history, parameterError,
-                            std::filesystem::absolute(path).parent_path()))
-                        throw std::runtime_error(parameterError);
+                    if (plugin != "iris.postprocess") entry.Accept(legacyWriter);
                 }
+                legacyWriter.EndArray(); legacyWriter.EndObject();
+                loaded.renderer.legacyPluginParametersJson = buffer.GetString();
             }
         }
         if (const scene_json::Value* playback = optionalMember(root, "playback")) {
@@ -1161,7 +1096,7 @@ bool loadSceneDocument(
             entity.instanceCandidate = readBool(item, "instanceCandidate", entity.instanceCandidate);
             loaded.entities.push_back(std::move(entity));
         }
-        validateDocument(loaded, parameterCatalog);
+        validateDocument(loaded);
         document = std::move(loaded);
         return true;
     } catch (const std::exception& exception) {

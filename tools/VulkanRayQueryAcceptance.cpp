@@ -95,9 +95,9 @@ int main(int argc,char** argv) {
             require(renderer.render(snapshot(),640,360,1,true,false,true).size()==640U*360*4,"Ray Query resize failed");
             require(on==renderer.render(snapshot(),320,180,1,true,false,true),"Ray Query resize roundtrip drift");
             const auto noCaster=renderer.render(snapshot(0,false),320,180,1,true,false,true,true);require(difference(mask,noCaster)>100,"castsShadow ignored");
-            cube->materials.front().alphaMode=MaterialAlphaMode::Mask;bool refused=false;
+            cube->materials.front().alphaMode=MaterialAlphaMode::Blend;bool refused=false;
             try{renderer.render(snapshot(),320,180,1,true,false,true);}catch(const std::exception&){refused=true;}
-            cube->materials.front().alphaMode=MaterialAlphaMode::Opaque;require(refused,"Alpha Mask accepted as opaque occluder");
+            cube->materials.front().alphaMode=MaterialAlphaMode::Opaque;require(refused,"Alpha Blend accepted as opaque occluder");
             require(on==renderer.render(snapshot(),320,180,1,true,false,true),"Material failure recovery drift");
             renderer.render(snapshot(0,true,true),320,180,1,true,false,true);require(renderer.statistics().blasCount==0 && renderer.statistics().instanceCount==0,"Scene replacement retained stale occluders");
             require(on==renderer.render(snapshot(),320,180,1,true,false,true),"Scene reload drift");

@@ -306,51 +306,7 @@ EnvironmentMap::EnvironmentMap(
     glGenVertexArrays(1, &vertexArray_);
 }
 
-void EnvironmentMap::useAtmosphere(const atmosphere::AtmosphereParameters& parameters, bool separateWaterSun) {
-    const auto start = std::chrono::steady_clock::now();
-    // The lower hemisphere is one view-independent value, so it is resolved once here instead of
-    // being recomputed for every sample of the cubemap, irradiance and prefilter passes (that is
-    // millions of samples, and the ground integral costs nine scattering evaluations).
-    const glm::vec3 ground = atmosphere::skyRadiance(glm::vec3(0.0f, -1.0f, 0.0f), parameters);
-    // The diffuse probe is deliberately cloudless: the layer is a bright attenuator, so folding its
-    // scattered term into the irradiance would add light the key light never produced. What the
-    // layer correctly removes from the sky is C3 light-transport work. `skyOnly` therefore keeps
-    // the pre-cloud contract that sky-based ambient had before this slice.
-    const auto skyOnly = [parameters, ground](const glm::vec3& direction) {
-        if (direction.y < 0.0f) return ground;
-        return atmosphere::skyRadiance(direction, parameters);
-    };
-    // The visible sky the cubemap bakes. It is the *cloudless* sky plus the sun disk, because the
-    // layer is now marched per frame by `CloudLayerRenderer` and composited over the scene before
-    // tone mapping. Baking clouds in as well would draw the layer twice -- once as a coarse cubemap
-    // and once as a full-resolution march -- which is exactly what a frame with both switched on
-    // looked like: a washed-out white sky.
-    //
-    // The consequence worth stating is that the cubemap is now independent of the cloud parameters,
-    // so `updateAtmosphereEnvironment` no longer rebuilds for a cloud edit. That removes C1's ~6 s
-    // stall, and it is the main reason the march replaced the bake.
-    const auto skyAndDisk = [parameters, ground](const glm::vec3& direction) {
-        const glm::vec3 sky = direction.y < 0.0f
-            ? ground : atmosphere::skyRadiance(direction, parameters);
-        return sky + atmosphere::sunDiskRadiance(direction, parameters);
-    };
-    build(
-        separateWaterSun ? std::function<glm::vec3(const glm::vec3&)>(skyOnly)
-                         : std::function<glm::vec3(const glm::vec3&)>(skyAndDisk),
-        // The BRDF LUT depends only on roughness and view angle, so a sun change keeps it.
-        false,
-        skyOnly,
-        separateWaterSun ? std::function<glm::vec3(const glm::vec3&)>(skyOnly)
-                         : std::function<glm::vec3(const glm::vec3&)>{},
-        skyAndDisk
-    );
-    analyticSun_ = separateWaterSun;
-    visibleSunDirection_ = atmosphere::sunDirection(parameters);
-    visibleSunRadiance_ = atmosphere::sunDiskRadiance(visibleSunDirection_, parameters);
-    lastBuildMilliseconds_ = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - start
-    ).count();
-}
+
 
 void EnvironmentMap::useHdrSource(int preset) {
     analyticSun_ = false;
@@ -659,7 +615,7 @@ void EnvironmentMap::draw(
     shader_->setBool("uAnalyticSun", analyticSun_);
     shader_->setVec3("uSunDirection", visibleSunDirection_);
     shader_->setVec3("uSunRadiance", visibleSunRadiance_);
-    shader_->setFloat("uSunAngularRadius", glm::radians(atmosphere::sunAngularRadiusDegrees()));
+    shader_->setFloat("uSunAngularRadius", glm::radians(0.2666f));
     shader_->setInt("uEnvironmentMap", 0);
     bind(0U);
     glBindVertexArray(vertexArray_);

@@ -2,10 +2,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 #include <unordered_map>
-#include "app/WorkspaceShaderPackage.h"
 
 enum class WorkspaceAssetCategory {
     Scenes = 0,
@@ -13,12 +13,7 @@ enum class WorkspaceAssetCategory {
     Materials,
     Textures,
     Hdri,
-    Modules,
-    Simulations,
-    Caches,
     RenderJobs,
-    Presets,
-    ShaderScenes,
     Shaders,
     Count
 };
@@ -45,27 +40,25 @@ const char* workspaceAssetCategoryBadge(WorkspaceAssetCategory category);
 class WorkspaceAssetCatalog final {
   public:
     bool refresh(const std::filesystem::path& sourceRoot, std::string& error);
-    // Session-only registration after the application's successful package publication.
-    // Index declared inputs only; failure preserves both registrations and records.
-    bool registerShaderPackage(const std::filesystem::path& sourceRoot,
-        const std::filesystem::path& manifest, std::string& error);
-    std::size_t registeredShaderPackageCount() const { return shaderPackages_.size(); }
-
+    bool mountProjectContent(const std::filesystem::path& content, std::string& error);
     std::uint64_t generation() const { return generation_; }
     const std::vector<WorkspaceAssetRecord>& records() const { return records_; }
+    const std::map<std::filesystem::path, std::vector<std::filesystem::path>>& folders() const { return folders_; }
     std::size_t count(WorkspaceAssetCategory category) const;
     const WorkspaceAssetRecord* find(const std::filesystem::path& path) const;
     std::vector<const WorkspaceAssetRecord*> filter(
         WorkspaceAssetCategory category,
         const std::string& query = {},
         const std::string& extension = {},
-        WorkspaceAssetSort sort = WorkspaceAssetSort::Name
+        WorkspaceAssetSort sort = WorkspaceAssetSort::Name,
+        const std::filesystem::path& folder = {}
     ) const;
     std::vector<std::string> extensions(WorkspaceAssetCategory category) const;
 
   private:
     std::vector<WorkspaceAssetRecord> records_;
     std::unordered_map<std::string,std::size_t> canonicalIndex_;
-    std::vector<WorkspaceShaderPackage> shaderPackages_;
+    std::filesystem::path projectContent_;
+    std::map<std::filesystem::path, std::vector<std::filesystem::path>> folders_;
     std::uint64_t generation_{0U};
 };

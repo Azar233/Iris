@@ -1,0 +1,153 @@
+{
+  "format": "MyRendererScene",
+  "version": 2,
+  "camera": {
+    "target": [
+      0,
+      0.74,
+      0
+    ],
+    "yawDegrees": 0,
+    "pitchDegrees": 13,
+    "distance": 3.95,
+    "fieldOfViewDegrees": 35
+  },
+  "renderer": {
+    "showGrid": false,
+    "showAxes": false,
+    "pbrEnabled": true,
+    "shadowsEnabled": true,
+    "bloom": false,
+    "temporalAaEnabled": false,
+    "gpuPathTracingSpp": 64,
+    "gpuPathTracingDepth": 12,
+    "gpuPathTracingSeed": 20261026,
+    "backgroundColor": [
+      0.44,
+      0.51,
+      0.64
+    ],
+    "iblEnabled": false,
+    "skyboxEnabled": true,
+    "environmentIntensity": 0.7,
+    "diffuseStrength": 0,
+    "lightDirection": [
+      -0.4,
+      -1,
+      0.4
+    ],
+    "localLights": []
+  },
+  "entities": [
+    {
+      "name": "Bunny",
+      "model": "../../benchmarks/m3c/stanford/bunny-glass.gltf",
+      "transform": {
+        "translation": [
+          -1.17,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 1
+    },
+    {
+      "name": "Dragon",
+      "model": "../../benchmarks/m3c/stanford/dragon-glass.gltf",
+      "transform": {
+        "translation": [
+          0.95,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 2
+    },
+    {
+      "name": "Tiles",
+      "model": "checker.obj",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ]
+      },
+      "id": 3
+    },
+    {
+      "name": "Key",
+      "model": "panel.obj",
+      "transform": {
+        "translation": [
+          -2,
+          4,
+          1.6
+        ],
+        "scale": [
+          3,
+          1,
+          1.5
+        ],
+        "rotationDegrees": [
+          24,
+          0,
+          28
+        ]
+      },
+      "id": 4
+    },
+    {
+      "name": "Rim",
+      "model": "panel.obj",
+      "transform": {
+        "translation": [
+          2,
+          4.5,
+          -2
+        ],
+        "scale": [
+          1,
+          1,
+          3
+        ],
+        "rotationDegrees": [
+          -30,
+          0,
+          -30
+        ]
+      },
+      "id": 5
+    }
+  ]
+}

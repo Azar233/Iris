@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "scene/SceneDocument.h"
+#include "app/EditorDomain.h"
 
 namespace {
 
@@ -27,6 +28,27 @@ int main() {
         const std::filesystem::path scenePath = directory / "repeatable.myscene";
         const std::filesystem::path modelPath =
             acceptanceRoot / "assets" / "models" / "cube.obj";
+
+        SceneDocument workspace;
+        workspace.renderer = EditorDomain::basicWorkspaceRenderSettings();
+        const auto workspacePath = directory / "workspace.myscene";
+        std::string workspaceError;
+        require(saveSceneDocument(workspacePath, workspace, workspaceError), workspaceError);
+        SceneDocument workspaceReloaded;
+        require(loadSceneDocument(workspacePath, workspaceReloaded, workspaceError), workspaceError);
+        const auto& basic = workspaceReloaded.renderer;
+        require(basic.showGrid && !basic.showAxes && !basic.skyboxEnabled && !basic.iblEnabled
+                && !basic.pbrEnabled && !basic.bloom && !basic.transmissionEnabled && !basic.shadowsEnabled
+                && close(basic.backgroundColor.r, basic.backgroundColor.g)
+                && close(basic.backgroundColor.g, basic.backgroundColor.b),
+            "Basic workspace did not round-trip its neutral settings");
+        require(basic.renderPlugins.empty(), "Starter scene authored obsolete plugin configuration");
+        const auto legacyWorkspacePath = directory / "workspace-legacy.myscene";
+        std::ofstream(legacyWorkspacePath) << R"({"format":"MyRendererScene","version":1,"entities":[]})";
+        require(loadSceneDocument(legacyWorkspacePath, workspaceReloaded, workspaceError), workspaceError);
+        require(workspaceReloaded.renderer.skyboxEnabled && workspaceReloaded.renderer.pbrEnabled
+                && iris::pluginEnabled(workspaceReloaded.renderer.renderPlugins, "iris.npr"),
+            "Legacy scene defaults were replaced by the editor starter settings");
 
         SceneDocument source;
         require(!source.renderer.vulkanRayQueryShadows && !source.renderer.vulkanShadowDebug,"Vulkan shadow opt-in defaults off");
@@ -408,48 +430,6 @@ int main() {
                 require(!example.entities.empty()
                     || (example.renderer.water.enabled && example.renderer.skyboxEnabled),
                     "bundled scene must contain entities or a renderable water/skybox environment");
-                if (entry.path().filename() == "01_ocean_clouds_hero.myscene") {
-                    require(example.entities.empty()
-                        && example.renderer.atmosphere.enabled
-                        && example.renderer.atmosphere.cloudsEnabled
-                        && example.renderer.water.enabled
-                        && example.renderer.enscapeCubeShaderEnabled
-                        && !example.renderer.enscapeCube.cubeEnabled
-                        && example.renderer.enscapeCube.noiseReduction
-                        && example.moduleId.empty()
-                        && example.moduleParameters.empty()
-                        && example.playback.animationEnabled
-                        && example.playback.animationPlaying
-                        && close(example.renderer.water.deepWaterStrength, 1.0f)
-                        && close(example.renderer.water.waveDiversity, 1.0f)
-                        && close(example.renderer.water.nearMeshFocus, 1.0f),
-                        "merged hero must run clouds/water live with an unowned camera and no seabed");
-                }
-                if (entry.path().filename() == "03_enscape_ocean_study.myscene") {
-                    require(example.entities.empty()
-                        && example.renderer.enscapeCubeShaderEnabled
-                        && example.renderer.enscapeCube.cubeEnabled
-                        && !example.renderer.enscapeCube.noiseReduction
-                        && close(example.camera.target.x, -2.28f)
-                        && close(example.camera.target.z, -0.64f)
-                        && close(example.camera.fieldOfViewDegrees, 71.0753556f)
-                        && close(example.renderer.enscapeCube.waveHeight, 0.6f)
-                        && close(example.renderer.enscapeCube.underwaterClarity, 1.0f)
-                        && close(example.renderer.enscapeCube.sunAzimuthDegrees, -53.1301f),
-                        "ocean study must save the engine camera and GLSL defaults");
-                }
-                if (entry.path().filename() == "18_atmosphere_sky.myscene") {
-                    require(!example.renderer.atmosphere.cloudHalfResolution
-                        && !example.renderer.atmosphere.cloudTemporalEnabled
-                        && !example.renderer.atmosphere.cloudShadowsEnabled
-                        && !example.renderer.atmosphere.cloudGodRaysEnabled
-                        && close(example.renderer.atmosphere.cloudGodRaysStrength, 0.08f)
-                        && !example.renderer.atmosphere.cloudDeterministic
-                        && !example.renderer.atmosphere.cloudOfflineNoise
-                        && !example.renderer.atmosphere.cloudHeightLighting
-                        && example.renderer.atmosphere.cloudShapeBlend == 0.0f,
-                        "older scenes must retain full-resolution deterministic cloud defaults");
-                }
                 for (const SceneDocumentEntity& entity : example.entities) {
                     if (entity.modelResource.empty()
                         || entity.modelResource.rfind("builtin:", 0U) == 0U) continue;
@@ -468,82 +448,44 @@ int main() {
         };
         verifySceneDirectory(examples, visibleSceneCount);
         verifySceneDirectory(fixtures, fixtureCount);
-        require(visibleSceneCount == 2U,
-            "only the merged native cloud/ocean hero and the separate GLSL study should be user-visible");
-        require(!std::filesystem::exists(examples / "01_volumetric_cloud_lab.myscene")
-                && !std::filesystem::exists(examples / "02_ocean_weather_hero.myscene"),
-            "superseded visible scenes must not remain in the asset catalog");
-        require(fixtureCount >= 22U, "all major feature scenes should remain as fixtures");
         require(foundPathTracingPbr && foundPathTracingLights && foundPathTracingVolume,
             "dedicated path-tracing scene fixtures should be bundled");
 
-        const auto shaderManifest=directory/"parameters.shaderscene";
-        std::ofstream(directory/"image.frag") << "#version 330 core\nvoid main(){}\n";
-        std::ofstream(shaderManifest) << R"({"version":1,"id":"parameters","resourceRoot":".","fragment":"image.frag","entry":"main","output":"display-rgba8","camera":"project","author":"test","license":"MIT","parameters":[{"id":"gain","label":"Gain","type":"float","default":0.5,"min":0,"max":1}]})";
-        SceneDocument parameterScene; parameterScene.renderer.shaderSceneResource=shaderManifest.generic_u8string();
-        ModuleParameterOverride gain;gain.id="gain";gain.value.type=ModuleParameterType::Float;gain.value.number=.8f;
-        parameterScene.renderer.shaderSceneParameters={gain};
-        parameterScene.renderer.shaderSceneHistory={false,false,.5f};
-        const auto parameterPath=directory/"parameters.myscene";
-        std::string parameterError;
-        require(saveSceneDocument(parameterPath,parameterScene,parameterError),parameterError);
-        SceneDocument reopened;
-        require(loadSceneDocument(parameterPath,reopened,parameterError),parameterError);
-        require(reopened.renderer.shaderSceneParameters.size()==1 && reopened.renderer.shaderSceneParameters[0].value.number==.8f,"ShaderScene override roundtrip failed");
-        require(reopened.renderer.shaderSceneHistory == parameterScene.renderer.shaderSceneHistory,"History policy roundtrip failed");
-        const auto rejectHistory = [&](const std::string& history) {
-            std::ofstream(directory/"invalid-history.myscene") << R"({"format":"MyRendererScene","version":2,"renderer":{"shaderSceneHistory":)" << history << R"(},"entities":[]})";
-            require(!loadSceneDocument(directory/"invalid-history.myscene",reopened,parameterError),"Invalid history policy accepted");
-            require(reopened.renderer.shaderSceneHistory == parameterScene.renderer.shaderSceneHistory,"Rejected history policy replaced document");
+        require(visibleSceneCount == 0U, "Retired showcase scene remains in catalog");
+
+        // Removed executable packages must fail transactionally, without touching the source file.
+        const auto retired = directory / "retired-package.myscene";
+        const std::string retiredJson = R"({"format":"MyRendererScene","version":2,"renderer":{"shaderSceneResource":"old.shaderscene"},"entities":[]})";
+        std::ofstream(retired) << retiredJson;
+        SceneDocument retainedPackage = workspaceReloaded;
+        const auto retainedEntities = retainedPackage.entities.size();
+        require(!loadSceneDocument(retired, retainedPackage, error), "Retired package was accepted");
+        require(retainedPackage.entities.size() == retainedEntities, "Rejected package replaced current document");
+        std::ifstream retiredInput(retired);
+        require(std::string(std::istreambuf_iterator<char>(retiredInput), {}) == retiredJson,
+            "Rejected package modified the original input");
+        const auto legacyParameters = directory / "legacy-parameters.myscene";
+        const auto writeLegacy = [&](const std::string& entries) {
+            std::ofstream(legacyParameters) << "{\"format\":\"MyRendererScene\",\"version\":2,\"renderer\":{\"renderPluginParameters\":{\"version\":1,\"entries\":" << entries << "}},\"entities\":[]}";
         };
-        rejectHistory(R"({"version":2,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":0.5})");
-        rejectHistory(R"({"version":1,"resetOnParameters":0,"resetOnCamera":false,"maximumTimeStep":0.5})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":"false","maximumTimeStep":0.5})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":0})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":11})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":"0.5"})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":0.5,"typo":true})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":0.5,"resetOnCamera":true})");
-        rejectHistory(R"({"version":1,"resetOnParameters":false,"resetOnCamera":false,"maximumTimeStep":0.5},"shaderSceneHistory":{"version":1,"resetOnParameters":true,"resetOnCamera":true,"maximumTimeStep":0.25})");
-        std::ofstream(directory/"legacy-history.myscene") << R"({"format":"MyRendererScene","version":1,"renderer":{},"entities":[]})";
-        SceneDocument legacyHistory;
-        require(loadSceneDocument(directory/"legacy-history.myscene",legacyHistory,parameterError),parameterError);
-        require(legacyHistory.renderer.shaderSceneHistory == iris::ShaderSceneHistoryPolicy{},"Old Scene history defaults changed");
-        auto invalidHistoryScene=parameterScene;invalidHistoryScene.renderer.shaderSceneHistory.maximumTimeStep=0;
-        require(!saveSceneDocument(directory/"rejected-history-save.myscene",invalidHistoryScene,parameterError),"Invalid history policy saved");
-        const auto invalidPath=directory/"invalid-parameters.myscene";
-        const auto rejectParameters=[&](const std::string& values){
-            std::ofstream(invalidPath) << R"({"format":"MyRendererScene","version":2,"renderer":{"shaderSceneResource":"parameters.shaderscene","shaderSceneParameters":{"version":1,"values":)" << values << "}},\"entities\":[]}";
-            require(!loadSceneDocument(invalidPath,reopened,parameterError),"Invalid ShaderScene override accepted");
-            require(reopened.renderer.shaderSceneParameters[0].value.number==.8f,"Rejected override replaced current document");
-        };
-        rejectParameters(R"([{"id":"gain","type":2,"value":2}])");
-        rejectParameters(R"([{"id":"gain","type":0,"value":true}])");
-        rejectParameters(R"([{"id":"missing","type":2,"value":0.4}])");
-        rejectParameters(R"([{"id":"gain","type":2,"value":0.4},{"id":"gain","type":2,"value":0.5}])");
-        require(loadSceneDocument(shaderManifest,reopened,parameterError) && reopened.renderer.shaderSceneParameters.empty(),"New package inherited previous overrides");
-        require(reopened.renderer.shaderSceneHistory == iris::ShaderSceneHistoryPolicy{},"New package inherited old history policy");
-        std::cout << "ShaderScene override relative roundtrip / invalid transaction / new-package defaults PASS\n";
-        const auto materialManifest=directory/"surface.shadermaterial";
-        std::ofstream(directory/"surface.frag") << "#version 330 core\nvoid main(){}\n";
-        std::ofstream(materialManifest) << R"({"version":1,"id":"surface","resourceRoot":".","fragment":"surface.frag","entry":"main","output":"linear-rgba16f","camera":"project","author":"test","license":"MIT","parameters":[{"id":"gain","label":"Gain","type":"float","default":0.5,"min":0,"max":1}]})";
-        SceneDocument materialScene;SceneDocumentEntity entity;entity.id=1;entity.name="surface";entity.modelResource="builtin:ground-plane";
-        entity.shaderMaterial.resource=materialManifest.u8string();
-        ModuleParameterOverride materialGain;materialGain.id="gain";materialGain.value.type=ModuleParameterType::Float;materialGain.value.number=.7f;
-        entity.shaderMaterial.parameters={materialGain};materialScene.entities.push_back(entity);
-        const auto materialScenePath=directory/"surface.myscene";
-        require(saveSceneDocument(materialScenePath,materialScene,parameterError),parameterError);
-        require(loadSceneDocument(materialScenePath,reopened,parameterError),parameterError);
-        require(reopened.entities[0].shaderMaterial.resource==materialManifest.u8string()
-            && close(reopened.entities[0].shaderMaterial.parameters[0].value.number,.7f),"Material relative roundtrip failed");
-        materialScene.renderer.renderPath=RenderPath::Deferred;
-        require(!saveSceneDocument(directory/"invalid-material.myscene",materialScene,parameterError)
-            && !std::filesystem::exists(directory/"invalid-material.myscene"),"Unsupported material path created output");
-        std::ofstream(materialScenePath) << R"({"format":"MyRendererScene","version":2,"entities":[{"id":1,"model":"builtin:ground-plane","shaderMaterial":{"version":1,"resource":"surface.shadermaterial","values":[{"id":"unknown","value":1}]}}]})";
-        require(!loadSceneDocument(materialScenePath,reopened,parameterError)
-            && close(reopened.entities[0].shaderMaterial.parameters[0].value.number,.7f),"Rejected material Scene replaced output document");
-        std::cout << "ShaderMaterial defaults / relative roundtrip / invalid transaction PASS\n";
+        writeLegacy(R"([{"id":"iris.postprocess","schemaVersion":1,"values":[{"id":"exposure","type":2,"value":1.75}]},{"id":"old.disabled","schemaVersion":1,"values":[{"id":"amount","type":2,"value":0.25}]}])");
+        SceneDocument migrated;
+        require(loadSceneDocument(legacyParameters, migrated, error), error.c_str());
+        require(close(migrated.renderer.exposure, 1.75f), "Legacy core postprocess value was not migrated");
+        migrated.renderer.exposure = 2.25f;
+        require(saveSceneDocument(legacyParameters, migrated, error), error.c_str());
+        require(loadSceneDocument(legacyParameters, migrated, error), error.c_str());
+        require(close(migrated.renderer.exposure, 2.25f)
+            && migrated.renderer.legacyPluginParametersJson.find("old.disabled") != std::string::npos,
+            "Legacy metadata shadowed edited core value or was lost");
+        for (const std::string entries : {
+            R"([{"id":"old","schemaVersion":1,"values":[{"id":"x","type":0,"value":3}]}])",
+            R"([{"id":"old","schemaVersion":1,"values":[{"id":"x","type":2,"value":1},{"id":"x","type":2,"value":2}]}])",
+            R"([{"id":"old","schemaVersion":1,"values":[{"id":"asset","type":5,"value":"missing.bin"}]}])"}) {
+            writeLegacy(entries);
+            require(!loadSceneDocument(legacyParameters, migrated, error)
+                && close(migrated.renderer.exposure, 2.25f), "Invalid retired metadata mutated destination");
+        }
         std::cout << "Scene document repeat-load acceptance test passed\n";
         return 0;
     } catch (const std::exception& exception) {

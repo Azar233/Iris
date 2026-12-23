@@ -10,9 +10,10 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
-#include "render/RenderItem.h"
+#include "scene/LegacyRenderSettings.h"
+#include <memory>
 
-class GpuModel;
+struct ModelData;
 
 using SceneEntityId = std::uint64_t;
 inline constexpr SceneEntityId invalidSceneEntityId = 0U;
@@ -30,7 +31,7 @@ struct SceneEntity {
     SceneEntityId id{invalidSceneEntityId};
     std::string name{"Entity"};
     SceneEntityId parent{invalidSceneEntityId};
-    const GpuModel* model{nullptr};
+    std::shared_ptr<const ModelData> model{nullptr};
     std::string modelResource;
     SceneTransform transform;
     glm::mat4 worldTransform{1.0f};
@@ -51,13 +52,13 @@ class Scene {
 public:
     SceneEntityId createEntity(
         std::string name,
-        const GpuModel* model = nullptr,
+        std::shared_ptr<const ModelData> model = nullptr,
         std::string modelResource = {}
     );
     SceneEntityId createEntityWithId(
         SceneEntityId id,
         std::string name,
-        const GpuModel* model = nullptr,
+        std::shared_ptr<const ModelData> model = nullptr,
         std::string modelResource = {}
     );
     SceneEntityId createLightEntity(std::string name, const SceneLightComponent& light);
@@ -76,7 +77,6 @@ public:
 
     void beginFrame();
     void updateWorldTransforms();
-    std::vector<RenderItem> buildRenderItems() const;
 
 private:
     bool isDescendant(SceneEntityId ancestor, SceneEntityId candidate) const;
